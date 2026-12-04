@@ -2,12 +2,53 @@
 
 All notable changes to spec-kit-ac are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
-[Semantic Versioning](https://semver.org/). After a release, `master` carries the next `.dev0`
-version and an `## [Unreleased]` section until the next release.
+[Semantic Versioning](https://semver.org/). 0.1.5 is the last release in this repository.
 
-## [Unreleased]
+## [0.1.5] - 2026-12-04
 
-_Nothing yet._
+### Added
+
+- The critic's model and effort are chosen at `/speckit-ac-init`: Fable / high (default), another model and
+  effort, or the main agent's model. The answer is stored in the new optional `critic` key of
+  `.workflow/config.json`, and `/speckit-ac-critic` reads it. Its finish report names the critic.
+- Existing configs have no `critic` key and keep Fable / high. Run `speckit-ac upgrade` to get the new command
+  text; to change the critic, edit the config in an editor outside Claude Code (a broken
+  config blocks every tool call) and run `/speckit-ac-init` to verify.
+- `/speckit-ac-tests-analyze full` runs every feature's AC tests. It combines with a feature and with
+  `--current`, for example `/speckit-ac-tests-analyze 003 full`.
+- New optional config key `acTestFilter`, written by `/speckit-ac-init` for the framework and runner: for
+  example `--filter Category={tag}`, or `--filter-trait Category={tag}` for xUnit v3 on Microsoft.Testing.Platform
+  (docs/CONFIG.md). Init check [8] runs the filtered command and fails if it selects another feature's tests or
+  none of the feature's own.
+- `ac_scope.py` decides each analyze run's scope, records it in the analyze folder (`ac-scope.json`), and names
+  the feature's last full run. Every tests-analyze report ends with that line, and warns when there has been no
+  full run since the latest writer run.
+- `speckit-ac doctor` warns when the config has no `acTestFilter`.
+
+### Changed
+
+- `/speckit-ac-tests-analyze` runs only the current feature's tests by default. It runs every feature's
+  instead when the config has no `acTestFilter`, or when a writer report since the last full run lists
+  cross-feature changes. A current run warns when the feature's spec names another feature, because a `SUPERSEDED` result shows up only in a full
+  run.
+- `ac-results.md` starts with `Scope:` and `Date:` lines. In a current-feature run its regression section says
+  "not run" instead of zero counts. `summarize_trx.py` fails a current-feature run that holds another feature's
+  results, and a `--scope` that differs from the one recorded in `ac-scope.json`.
+- The guard now hides the step definitions and `Support/` of every folder named like the AC project folder (a
+  clone, a worktree, or the main checkout seen from a worktree) from the main agent's searches and paths. This
+  also covers a search with no `path`, which runs in the current folder, and a `Glob` pattern or `Grep` glob that
+  leads into such a folder. Main-agent searches inside such a folder that were allowed before are now blocked,
+  for example `Glob tests/<ac>/*.csproj` from the repo root, or a `Grep` without a `path` from inside the AC
+  folder. A non-string `path`, `pattern` or `glob` of `Grep`/`Glob` now blocks the call.
+
+### Upgrade
+
+- Run `speckit-ac upgrade` to get the new command text and scripts. Until the config has `acTestFilter`, every
+  analyze run stays full, as before. To get the short loop, add the key for your framework and runner from
+  docs/CONFIG.md, editing the config outside Claude Code (a broken config blocks every tool call). Then run
+  `/speckit-ac-init`: check [8] proves the filter.
+- `ac-results.md` files written before the upgrade have no `Scope:` line; `ac_scope.py last-full` counts them as
+  full runs, because every run was full then.
 
 ## [0.1.4] - 2026-11-16
 
@@ -187,7 +228,7 @@ interactive Claude Code; first used in a real project (Habit Tracker).
 - An end-to-end sample with a planted implementation bug and a contradicting second feature
   (`tests/e2e/`).
 
-[Unreleased]: https://github.com/theyur/spec-kit-ac/compare/v0.1.4...master
+[0.1.5]: https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.5
 [0.1.4]: https://github.com/theyur/spec-kit-ac/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/theyur/spec-kit-ac/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/theyur/spec-kit-ac/compare/v0.1.1...v0.1.2

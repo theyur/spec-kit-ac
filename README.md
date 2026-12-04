@@ -7,7 +7,7 @@ implementation, reviewed and locked; isolated Claude Code subagents translate th
 implementation), and judge every failing test. Isolation is enforced by a fail-closed guard hook and
 deterministic scripts, not only by instructions.
 
-> **Status: v0.1.4 released** ([changelog](CHANGELOG.md)). The CLI and the extension have run end to
+> **Status: v0.1.5 released; this is the last release in this repository** ([changelog](CHANGELOG.md)). The CLI and the extension have run end to
 > end with a live model on a sample project and are installed in their first real project, Habit
 > Tracker. v1.0 targets Windows with uv and PowerShell 7 and interactive Claude Code. Progress is
 > tracked in [docs/steps/TRACKER.md](docs/steps/TRACKER.md).
@@ -18,7 +18,7 @@ deterministic scripts, not only by instructions.
 - A `CLAUDE.md`.
 - A .NET solution (`.sln` or `.slnx`).
 
-Everything else (AC-surface projects, test framework and runner, Python command, extra spec inputs)
+Everything else (AC-surface projects, test framework and runner, Python command, extra spec inputs, the critic's model)
 is detected or asked once by `/speckit-ac-init`.
 
 ## Install
@@ -26,14 +26,10 @@ is detected or asked once by `/speckit-ac-init`.
 The latest release:
 
 ```bash
-uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.4
+uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.5
 ```
 
-Or the current `master` (unreleased changes):
-
-```bash
-uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac
-```
+`master` is frozen at 0.1.5: it gets no further changes.
 
 To move an installed tool to another version, add `--reinstall` and run `speckit-ac upgrade` in each
 project.
@@ -97,13 +93,12 @@ changelog notes).
 
 - Pull requests go against `master`, which is protected: the checks `test (3.11)`, `test (3.14)`
   (pytest on Windows), `SonarCloud Code Analysis` and `CodeQL` must pass.
-- Copilot reviews are requested by the maintainer.
 - Pull requests from forks get no `SONAR_TOKEN`, so their Sonar job (`Test and analyze`) skips. The
   required `SonarCloud Code Analysis` check is posted only by SonarQube Cloud after a real analysis, so
   it never reports and the PR stays blocked; the maintainer reruns it from a branch.
 - Releases: after `master` carries a final version and a dated `CHANGELOG.md` section, a `vX.Y.Z` tag
   triggers the release workflow, which checks the versions, runs the tests, builds and publishes the
-  GitHub Release. Then `master` moves to the next `.dev0` version.
+  GitHub Release. This repository is frozen at 0.1.5; no further releases or `.dev0` versions follow.
 
 ## License
 

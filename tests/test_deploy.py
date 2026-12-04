@@ -895,3 +895,37 @@ def test_round_trip_survives_spec_kit_rewriting_settings(project, host, payload,
     assert manifest(project)["settingsNewline"] == ("CRLF" if "\r\n" in text else "LF")
     deploy.uninstall(project, host)
     assert snapshot(project) == before
+
+
+@pytest.mark.parametrize("critic,valid", [
+    ("absent", True), ({"model": "inherit"}, True), ({"model": "inherit", "effort": "high"}, False),
+])
+def test_doctor_checks_the_critic_key(project, host, payload, capsys, critic, valid):
+    """S17-R09: a 0.1.4 config (no critic) and a valid critic pass doctor's config check; a broken one fails it."""
+    install(project, host, payload)
+    cfg = valid_config(project)
+    assert "critic" not in cfg
+    if critic != "absent":
+        cfg["critic"] = critic
+    write(project / ".workflow/config.json", json.dumps(cfg))
+    capsys.readouterr()
+    _, out = doctor(project, host, capsys)
+    if valid:
+        assert 'valid; "python" matches the guard command' in out, out
+    else:
+        assert "key critic must be" in out and "[FAIL]" in out, out
+
+
+@pytest.mark.parametrize("with_filter", [False, True])
+def test_doctor_warns_without_the_feature_filter(project, host, payload, capsys, with_filter):
+    """S18-R18: a config without acTestFilter (0.1.4 and earlier) is valid; doctor warns once, never fails."""
+    install(project, host, payload)
+    cfg = valid_config(project)
+    if with_filter:
+        cfg["acTestFilter"] = "--filter Category={tag}"
+    write(project / ".workflow/config.json", json.dumps(cfg))
+    capsys.readouterr()
+    _, out = doctor(project, host, capsys)  # the .gitignore / .gitattributes blocks are not written here: ignore them
+    assert 'valid; "python" matches the guard command' in out and "acTestFilter must be" not in out, out
+    assert ("[warn] no acTestFilter in .workflow/config.json: every /speckit-ac-tests-analyze run is full" in out) \
+        is not with_filter

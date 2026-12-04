@@ -30,6 +30,10 @@ Status values: `todo` · `spec-draft` · `spec-approved` · `planning` · `imple
 | 13 | `InternalsVisibleTo` on an AC surface project (GitHub issue #15): the listing keeps only members visible outside the assembly (accessors and one-line lists too) and drops the friend lines; the export fails when a friend is the AC assembly; init reports it as information | done | [13-internals-visible-to.spec.md](13-internals-visible-to.spec.md) (decisions 3, 4, 6 and R01–R14 amended after critic rounds 1–2) | [plan](../../.claude/plans/13-internals-visible-to.plan.md) (critic: REVISE → REVISE → APPROVE, 3 rounds, round 3 on Opus 5.5 / high at the user's request; all 21 findings accepted) | 2026-11-16: 1029 tests pass, 9 opt-in dotnet tests skipped (CPython 3.14.6 and 3.11.15). Opt-in e2e sample (`SPECKIT_AC_DOTNET_E2E=1`, real dotnet and ilspycmd): init has no blocker with the sample's new `InternalsVisibleTo`, `init_verify.py` passes, the real listing has no internal member and no friend line. New tests: 22 stripped and 11 kept member forms, 8 accessor rewrites, blank-line cases, friend forms and 4 unreadable lines, 11 keyword-check cases, the verbatim-string case, two committed real ilspycmd 11.2 listings (`tests/fixtures/ivt/`), 12 `main()` cases (internal members and friend lines stripped, friend = AC assembly ×3, prefix friend, unreadable line, bytes backstop, hidden word left, copy failure, unexpected error, refs not removable, no AssemblyName), init detection and the folder cases moved from the removed scan, init command text. Mutation spot-check: 15 of 15 caught | |
 | 14 | `Exe` project as the AC surface (GitHub issue #16): detection lists `hostProjects` (libraries stay the default), the user chooses a host by hand, init stops when there is neither; the scaffold copies the implicit `Microsoft.AspNetCore.App` | done | [14-exe-surface.spec.md](14-exe-surface.spec.md) | [plan](../../.claude/plans/14-exe-surface.plan.md) (critic on Opus at the user's request: REVISE → APPROVE, 2 rounds; all 9 findings accepted) | 2026-11-16: 1041 tests pass, 11 opt-in dotnet tests skipped (CPython 3.14.6 and 3.11.15). Opt-in (`SPECKIT_AC_DOTNET_E2E=1`, real dotnet, NuGet and ilspycmd): 11 passed, the 7-pair init matrix, the xUnit v2 refusal, the e2e sample and two new host cases (worker on xUnit v3 / VSTest, web on MSTest / MTP): no candidate and the host in `hostProjects`, every `init_verify` line PASS or SKIP, the listing has the public types and no `Main`, a step file using the host's API builds in ref mode. New tests: `propose()` hosts (Exe only, mixed, `WinExe`, empty, case, order), `hostProjects` in the real detection, an `Exe` surface through `init_config` and `render()`, a 7-row `framework_references` table, two committed ilspycmd 11.2 host listings (`tests/fixtures/exe/`), the init command text. Mutation spot-check: 7 of 7 caught (A05: with R03 reverted `init_verify` still passes and the web step file fails with CS0234) | |
 | 15 | Release 0.1.4 (steps 12–14, milestone `v0.1.4`): release PR, tag `v0.1.4`, post-release `0.1.5.dev0` | done | [15-release-0.1.4.spec.md](15-release-0.1.4.spec.md) · [release v0.1.4](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.4) | none (mechanical release; the user went from the approved spec straight to the release PR) | 2026-11-16: A01–A06 verified. Release branch: 1041 tests pass, 11 opt-in skipped (CPython 3.14.6 and 3.11.15); opt-in dotnet 11 passed; `release_check.py` `check` / `notes` / `latest` pass. Release PR 23: `test (3.11)`, `test (3.14)`, `SonarCloud Code Analysis`, `CodeQL` green. Tag `v0.1.4` on merge commit `607370e`; the release run passed every step and published the wheel and the sdist, notes identical to the `[0.1.4]` section; `uvx --isolated --from git+…@v0.1.4 speckit-ac --version` prints `0.1.4`. Milestones `v0.1.4` and `v0.1.3` closed | |
+| 16 | Bring in 0.1.5 (steps 17, 18 and 21, plus the tests of two test-only steps) and release it; the last release here: `master` frozen at 0.1.5 | implementing | [16-port-0.1.5.spec.md](16-port-0.1.5.spec.md) (amendments A1–A4 by the user while planning) | [plan](../../.claude/plans/16-port-0.1.5.plan.md) (critic: REVISE → REVISE → REVISE, 3 rounds; every BLOCKER fixed, all findings but one MINOR accepted) | 2026-12-04, release branch: 1249 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11); `release_check.py check v0.1.5` passes, the notes are the `[0.1.5]` section (38 lines). A01: `src/`, `tests/`, CONFIG and WORKFLOW equal the source except the spec's exceptions. A02 pass. A03: the content scan found only this repository's own text. A04–A06 after the merge; the release follows the merge | |
+| 17 | Critic model and effort chosen at `/speckit-ac-init`: optional config key `critic` (default Fable / high, or `inherit` for the main agent's model), read by `/speckit-ac-critic` | done (developed elsewhere; brought in by step 16) | [17-critic-model.spec.md](17-critic-model.spec.md) | [plan](../../.claude/plans/17-critic-model.plan.md) (critic: REVISE → APPROVE, 2 rounds; all 4 findings accepted) | 2026-12-03: 1085 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11). A01–A04, A06 pass; mutation spot-check 6 of 6 caught. A05 (manual, user, `<e2e-sample>`): the critic launched with the configured model for the default and a named setting, and with neither key for `inherit`; the step's PR passed CI and CodeQL | step 16 |
+| 18 | tests-analyze runs only the current feature by default, `full` for every feature: optional config key `acTestFilter` per runner, `ac_scope.py` (scope, `ac-scope.json`, last full run), `summarize_trx.py --scope`, init check [8] | done (developed elsewhere; brought in by step 16) | [18-current-feature-run.spec.md](18-current-feature-run.spec.md) | [plan](../../.claude/plans/18-current-feature-run.plan.md) (critic: REVISE → APPROVE, 2 rounds; all 10 findings accepted) | 2026-12-03: 1151 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11). A01–A04, A06 pass; mutation check 6 of 6 caught; A04 real dotnet (SDK 11.0.100): check [8] PASS for all 7 pairs and both host surfaces. A05 (manual, user, `<e2e-sample>`): init check [8] PASS; `002 full` ran both features, 7 F001 results judged SUPERSEDED; the default run ran only F002 ("regression: not run"); the gate kept naming the full run; the step's PR passed CI and CodeQL | step 16 |
+| 21 | The guard hides every copy of the AC folder's step definitions from the main agent: `Grep`/`Glob` search root (`path` or cwd), paths and the shell cwd rule apply to any folder with the AC folder's name (step 20 open item 1) | done (developed elsewhere; brought in by step 16) | [21-guard-ac-copies.spec.md](21-guard-ac-copies.spec.md) (amendments A1, A2 by the user while planning) | [plan](../../.claude/plans/21-guard-ac-copies.plan.md) (critic: REVISE → REVISE → APPROVE, 3 rounds; round-1 BLOCKER fixed; all 25 findings accepted) | 2026-12-04: 1251 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11); `test_guard.py` 319 → 365. A02: every new DENY row fails on the old guard (except 3 it already denied), every ALLOW row passes on both. A03 and A04 (verified where the step was developed, with a mutation tool that did not come here): 32 mutants on the changed lines, 32 killed; a full guard run: 279 mutants, 271 killed (1 by timeout), 8 survived, all accepted (notes). A05: no local absolute path or name in the changed files | step 16 |
 
 ## Notes and open items
 
@@ -339,3 +343,88 @@ Status values: `todo` · `spec-draft` · `spec-approved` · `planning` · `imple
     convention bumps `z` for compatible additions.
   - Fixed during the read-through: the changelog's Upgrade sub-bullet that step 14 had put under the wrong item.
   - Not done (decision 5): upgrading Habit Tracker to 0.1.4 (it would get the TRX `.gitignore` line); the user's call.
+- **Step 16 (bring in 0.1.5; the last release here):**
+  - Development moved to a successor repository after 0.1.4; it is not named here. Its 0.1.5 is brought back once:
+    `src/` whole (steps 17, 18 and 21), `tests/` whole except its mutation-tool test and its release test (this
+    repository keeps its own `tests/test_release.py`), `docs/CONFIG.md` and `docs/WORKFLOW.md` whole. README, DESIGN
+    and the changelog were merged by hand. Kept here: `LICENSE` and the `license` fields, Sonar, the CI and release
+    workflows.
+  - Not brought in: the successor's steps 16 and 24 (its branch and release flow), 19 and 22 (its mutation tool and
+    CI), and the docs of steps 20 and 23 (test-only steps; their tests did come in, and step 20's `WORKFLOW` text came
+    in with that file). Steps 17, 18 and 21 keep their numbers; their docs had the successor's branch names, PR and
+    issue numbers, SHAs and run IDs removed, and step 21's mutation checks are marked as verified where the step was
+    developed.
+  - Spec amendments by the user while planning: A1, two issue references dropped from test docstrings; A2, a closing
+    docs-only PR after the release; A3, step 21's mutation checks kept as "verified elsewhere"; A4, DESIGN §9 says
+    the repository is frozen.
+  - Frozen at 0.1.5: no `.dev0`, no `[Unreleased]`; README, changelog preamble and DESIGN §9 say so.
+- **Step 17 (critic model; developed elsewhere; brought in by step 16):**
+  - Optional config key `critic` (schema stays 1): `{"model", "effort"}` from closed lists (the Agent tool's aliases
+    and effort levels), or `{"model": "inherit"}`; absent = Fable / high. `aclib` and the guard check it alike (a
+    parity test pins the lists); `init_config.py` always writes it (`--critic-model`, `--critic-effort`).
+  - Plan review: the default lives only in `aclib.DEFAULT_CRITIC`; the guard tests assert the reason names `critic`.
+  - Mutations caught (6 of 6): requiring `critic`; `inherit` with an effort; a named model without effort; an unknown
+    effort; the guard skipping the check; init not writing the key.
+  - S17-A05 (2026-12-03, user, interactive): in `<e2e-sample>` after `speckit-ac upgrade` from this branch,
+    `/speckit-ac-critic spec` picked up the configured critic model (default and a named model), and `inherit` ran the
+    critic on the main agent's model. The invalid-`critic` guard block was not tried live (covered by tests).
+  - Known limit: a model alias Claude Code adds later needs a patch release (closed list, spec decision 3).
+  - Review: local `/code-review high` found 4 nits (README, edit-outside-Claude advice, decision-log order,
+    `critic_setting()` on an unvalidated config), fixed before the step's PR merged on 2026-12-03.
+- **Step 18 (current-feature run; developed elsewhere; brought in by step 16):**
+  - `/speckit-ac-tests-analyze` runs the current feature's tests through the optional config key `acTestFilter`
+    (`{tag}` → `FNNN`); `full` runs every feature's. No key → every run is full (0.1.4 configs; `doctor` warns).
+    This reverses the 2026-11-08 decision "always runs all features' tests" (DESIGN decision log).
+  - Filters per pair: VSTest `--filter Category={tag}` (xUnit v2/v3, NUnit), `--filter TestCategory={tag}` (MSTest);
+    MTP `--filter-trait Category={tag}` (xUnit v3), `--filter Category={tag}` (NUnit), `--filter TestCategory={tag}`
+    (MSTest). Probed first in the scratchpad, then proved by init check [8] in `tests/test_init_e2e.py` (opt-in).
+  - `ac_scope.py plan` forces `full` without a filter, on request, and when the latest writer report lists
+    cross-feature changes or has no such section; it warns when `spec.md` names another feature (tag, folder name or
+    "feature NNN"). It must get the active marker's analyze folder and records `ac-scope.json` there;
+    `summarize_trx.py` refuses a `--scope` that differs from it, and a current run that holds another feature's results.
+  - Plan review: round 1 (1 MAJOR: the filter cannot be shown in init's pre-config summary, moved to the report; 6
+    MINOR), round 2 APPROVE with 3 MINOR (file tables, a relative path in the committed JSON, the marker check). All
+    accepted.
+  - Mutations caught (6 of 6): plan ignoring cross-feature changes; plan ignoring a missing key; summarize accepting
+    another feature in a current run; summarize printing regression counts in a current run; last-full counting a
+    current run; the guard skipping the `acTestFilter` check.
+  - Review: local `/code-review high` before the PR found 1 important issue and 3 nits, all fixed:
+    - the switch to `full` read only the latest writer run; it now checks every writer run since the last full run;
+    - init verify names a real feature 998 / 999 instead of calling it a leftover to delete;
+    - the spec warning is shown only in a current run;
+    - a midnight-sensitive test compares without the `Date:` line.
+    The step's PR merged on 2026-12-03.
+  - Known limits: the spec warning is a heuristic (a spec that changes an earlier feature without naming it gets no
+    warning); a result without an `F<digits>` class-name segment fails a current run (never seen with Reqnroll).
+  - S18-A05 (2026-12-03, user, interactive): in `<e2e-sample>` (xunit3 on VSTest) after `speckit-ac upgrade` from this
+    branch and `acTestFilter` = `--filter Category={tag}` added by hand: `doctor` warned before the key and not after;
+    `/speckit-ac-init` verify passed check [8]. The two runs were done in the opposite order to the plan, which also
+    checked the gate live:
+    - `/speckit-ac-tests-analyze 002 full` (`analyze-2`): scope full, 11 F002 passed, 7 F001 failed, all judged
+      `SUPERSEDED`;
+    - `/speckit-ac-tests-analyze` (`analyze-3`): scope current with `--filter Category=F002`, 11 passed, "regression:
+      not run", no judge;
+    - both warned that 002's spec names F001 ("feature 001");
+    - afterwards the gate still named `run-001/analyze-2` (a later current run never replaces the last full run).
+    - The "no full run since the latest writer run" warning did not come up live (all runs were in one writer run);
+      tests cover it.
+- **Step 21 (every copy of the AC folder hidden from the main agent; developed elsewhere; brought in by step 16):**
+  - Spec amendments by the user while planning: A1, the leading literal folders of a Glob `pattern` / Grep `glob`
+    (up to `*?[{`) extend the search root, checked together with the `path`/cwd root; A2, the text rule keeps its
+    missing left boundary (`MyApp.AcceptanceTests/StepDefinitions` stays denied), so R07's near-name row is a search
+    rooted at `src/MyApp.AcceptanceTests`. A Grep `glob` is also split on spaces and commas (critic round 3).
+  - Found while planning: the project's own AC folder also leaked a search without `path` (it runs in the cwd), and a
+    pattern walking into the AC folder from above (`tests` + `App.AcceptanceTests/**`); both now denied.
+  - Full guard run (throwaway clone, CPython 3.14, about 65 min): 279 mutants, 271 killed (1 by timeout), 8 survived,
+    all accepted:
+    - step 20's equivalents, unchanged: `installed_root` `<`→`<=` and `5`→`6`; `relative_clean` `or`→`and`;
+      `implementation_overlap` `len(parts) + 1`→`+ 2`; `readable_file` `rel[len(ac) + 1:]`→`+ 2`;
+    - layers the new copy checks absorb (decision 5 keeps them): the write-path text (`path_field() or ""`→`and ""`),
+      and the Glob join (`self.tool == "Glob"`→`!=`, `pattern or ""`→`and ""`). Only a near-name folder or a
+      symlinked AC folder still tells them apart; pinning that would freeze the over-match A2 left as is.
+  - Observations: (1) the text rule has no left boundary (A2); (2) an AC folder whose last segment is a common name
+    (`tests/Specs` folds to `specs`) would make every folder of that name a copy, so `Grep path=specs` would be
+    denied; (3) whether Claude Code's `Glob` splits a `pattern` like Grep's `glob` is unverified (only Grep's `glob`
+    is split here).
+  - Still documented limits (WORKFLOW §6): a search rooted above the AC folder with `*?[{` in or before its segment
+    (`**/StepDefinitions/**`), and Bash commands that don't name the folders.

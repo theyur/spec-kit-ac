@@ -29,6 +29,27 @@ CONFIG = {
 }
 FEATURES = ("001-alpha", "002-beta")
 
+# Step 17 (S17-R06): forms of the optional `critic` key, shared by the script and guard tests so the two
+# implementations cannot drift. CONFIG itself has no `critic`: it is a 0.1.4-shaped config.
+CRITIC_VALID = [
+    ("fable-high", {"model": "fable", "effort": "high"}),
+    ("opus-max", {"model": "opus", "effort": "max"}),
+    ("inherit", {"model": "inherit"}),
+]
+CRITIC_INVALID = [
+    ("null", None), ("string", "fable"), ("list", []), ("empty", {}), ("empty model", {"model": ""}),
+    ("unknown model", {"model": "gpt", "effort": "high"}), ("case", {"model": "Fable", "effort": "high"}),
+    ("no effort", {"model": "fable"}), ("unknown effort", {"model": "fable", "effort": "extreme"}),
+    ("inherit with effort", {"model": "inherit", "effort": "high"}),
+    ("extra key", {"model": "fable", "effort": "high", "x": 1}),
+    ("bool effort", {"model": "fable", "effort": True}),
+]
+
+# Step 18 (S18-R10): forms of the optional `acTestFilter` key, shared by the script and guard tests. CONFIG has none.
+FILTER_VALID = [("category", "--filter Category={tag}"), ("trait", "--filter-trait Category={tag}")]
+FILTER_INVALID = [("null", None), ("empty", ""), ("blank", "   "), ("no tag", "--filter Category=F001"),
+                  ("number", 1), ("list", ["--filter", "{tag}"])]
+
 
 # Feature folders for R05, shared by the script tests (ac_feature.py --feature) and the guard tests (marker), so the
 # two implementations cannot drift: (id, folder, extra setup, valid?)

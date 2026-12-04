@@ -72,17 +72,26 @@ Follow the steps exactly. Stop at the first failure and report it.
      describe the domain, never the implementation. Refuse any answer that equals, contains or lies
      inside one of `implementationFolders` (the code), or `specs/`, `.specify/`, `.workflow/`, the AC
      project or the refs folder, say why, and ask again.
+   - **Critic**: always ask; default **Fable / high**. `/speckit-ac-critic` starts an independent
+     reviewer as a sub-agent; this is the model it runs on. Three options:
+     - Fable / high (default);
+     - another model and effort: ask the model (`fable`, `opus`, `sonnet` or `haiku`), then the
+       effort (`low`, `medium`, `high`, `xhigh` or `max`);
+     - the main agent's model (`inherit`): the critic then reviews with the author's own model, so it
+       is less independent.
 3. Show **one summary** of every value about to be written: solution, AC surface projects (mark each
    chosen host as "host (`Exe`)"; when libraries were proposed, also list the `hostProjects` not chosen,
    as projects that can be chosen instead), unit test projects, test framework and runner, target framework, AC project folder, refs folder, spec inputs,
+   critic (model / effort, or "main agent's model"),
    whether central package management is on, and the `internalsVisibleTo` files of the surface projects
    (information). Mark which values were detected and which are defaults.
    Wait for an explicit confirmation. Any change: update the value and show the summary again.
 4. `init_config.py --solution <solution> --surface <project> … --unit-tests <project> …
    --ac-project-dir <folder> --refs-dir <folder> --spec-input <path> … --framework <framework>
-   --runner <runner>` (one `--surface` / `--unit-tests` / `--spec-input` per value; `<runner>` is the
-   detected `runner`; quote a path that contains spaces, such as the solution). It writes
-   `.workflow/config.json` and prints it.
+   --runner <runner> --critic-model <model> --critic-effort <effort>` (one `--surface` /
+   `--unit-tests` / `--spec-input` per value; `<runner>` is the detected `runner`; `<model>` is
+   `fable`, `opus`, `sonnet`, `haiku` or `inherit`; leave out `--critic-effort` for `inherit`; quote a
+   path that contains spaces, such as the solution). It writes `.workflow/config.json` and prints it.
 5. `init_scaffold.py --target-framework <the confirmed target framework>`. It creates the AC project,
    adds the packages and the local tool `ilspycmd`, and writes the managed blocks in `.gitignore` and
    `.gitattributes`. If it fails: show its output, and tell the user to delete
@@ -97,7 +106,9 @@ Follow the steps exactly. Stop at the first failure and report it.
 
 ## Verify
 
-1. Read `.workflow/config.json` and show it.
+1. Read `.workflow/config.json` and show it, with the critic setting: `critic` as model / effort,
+   "main agent's model" for `{"model": "inherit"}`, or "Fable / high (default)" when the key is absent;
+   and the feature filter: `acTestFilter`, or "absent (every `/speckit-ac-tests-analyze` run is full)".
 2. `init_verify.py`; then setup step 7 if it applies.
 3. Report the verification lines and the total. Stop.
 
@@ -133,8 +144,11 @@ session starts, and workspace trust is per folder. Run it again in every new che
 
 ## Report
 
-- The config values, the files created or changed (from `init_scaffold.py`), every verification line
+- The config values (the critic setting included), the files created or changed (from `init_scaffold.py`), every verification line
   and the total, and any deviation with its reason (for example `NoWarn` codes you added).
+- The feature filter `acTestFilter` (or that it is absent and every `/speckit-ac-tests-analyze` run is
+  full). Check [8] proves it: it runs the filtered test command for the temporary feature and fails if
+  it selects no test of it or a test of another feature.
 - Offer a testability section for the constitution, as text the user may pass to
   `/speckit-constitution` (never edit the constitution yourself):
   - time comes from `TimeProvider`, never `DateTime.Now`;

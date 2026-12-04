@@ -14,13 +14,16 @@ from pathlib import Path
 
 import pytest
 
-from acproject import (AC, BUILD, CONFIG, FEATURE_FOLDERS, feature_setup, feature_tag, make_project,
+from acproject import (AC, BUILD, CONFIG, CRITIC_INVALID, CRITIC_VALID, FEATURE_FOLDERS, FILTER_INVALID, FILTER_VALID, feature_setup, feature_tag, make_project,
                        run_guard, run_script, write)
 
 T, W, J, MAIN = "ac-feature-translator", "ac-test-writer", "ac-test-fail-judge", None
 ALLOW, DENY = 0, 2
+GUARD_ERROR = "AC guard error"  # how the guard's top level reports a crash (fail closed, exit 2)
 NONE, SOURCES, FEATURES, BOTH = (), ("sources",), ("features",), ("sources", "features")
 WT, BARE = ".claude/worktrees/wt", ".claude/worktrees/bare"  # a worktree with a config, and a folder without one
+# A copy of the AC folder outside the project (a clone); `{outside}/clone/{AC}` in tool inputs, this as a cwd.
+OUTSIDE_AC = (Path(tempfile.gettempdir()).resolve().parent / "clone" / AC).as_posix()
 S1, S2 = "specs/001-alpha", "specs/002-beta"
 RT = f"{S1}/ac/runs/translate-001"
 RW = f"{S1}/ac/runs/run-001"
@@ -310,6 +313,99 @@ NEW_CASES = [
     ("main calls Skill speckit.ac.tests-write", MAIN, "Skill", {"skill": "speckit.ac.tests-write"}, NONE, DENY),
     ("main calls Skill speckit-plan", MAIN, "Skill", {"skill": "speckit-plan"}, NONE, ALLOW),
     ("Explore calls Skill speckit-ac-tests-write", "Explore", "Skill", {"skill": "speckit-ac-tests-write"}, NONE, DENY),
+    # Step 20: cases that kill mutants the first full mutation run left alive (guard line in each comment).
+    ("main Grep with a path in src", MAIN, "Grep", {"path": "{root}/src", "pattern": "x"}, NONE, ALLOW),  # folder check: a path that is no AC folder
+    ("main builds the AC project from inside its folder", MAIN, "Bash",
+     {"command": "dotnet build App.AcceptanceTests.csproj -nologo -v q"}, NONE, ALLOW, AC),  # shell cwd rule
+    ("main Glob StepDefinitions from inside the AC folder", MAIN, "Glob", {"pattern": "StepDefinitions/**"}, NONE, DENY,
+     AC),  # search root (the cwd), Glob join
+    # Decision 2 of step 20: the text rule applies to a copy of the AC folder outside the project too.
+    ("main Glob in an outside copy of the AC folder", MAIN, "Glob",
+     {"path": f"{{outside}}/clone/{AC}", "pattern": "StepDefinitions/**"}, NONE, DENY),  # Glob join
+    ("main writes a step definition in an outside copy", MAIN, "Write",
+     {"file_path": f"{{outside}}/clone/{AC}/StepDefinitions/F001/A.cs", "content": "x"}, NONE, DENY),  # write-path text
+    ("main reads step definitions through a list input", MAIN, "mcp__fs__read_multiple_files",
+     {"paths": [f"{{root}}/{AC}/StepDefinitions/F001/A.cs"]}, NONE, DENY),  # strings() of a list
+    ("judge with a malformed analyze id in the marker", J, "Read", {"file_path": f"{{root}}/{S1}/acceptance.md"}, BOTH,
+     DENY, None, {**MARKERS[J], "analyze": "bogus"}),  # marker analyze id
+] + [
+    # Step 21: every copy of the AC folder (a clone, a worktree, the main checkout seen from one) is hidden from the
+    # main agent's searches and paths, also through the cwd and a pattern that leads into it.
+    (f"main {description}", MAIN, tool, tool_input, NONE, expected, *rest)
+    for description, tool, tool_input, expected, *rest in (
+        # a search rooted at a copy
+        ("Greps an outside copy", "Grep", {"path": f"{{outside}}/clone/{AC}", "pattern": "x"}, DENY),
+        ("Greps an outside copy with a StepDefinitions glob", "Grep",
+         {"path": f"{{outside}}/clone/{AC}", "pattern": "x", "glob": "StepDefinitions/**"}, DENY),
+        ("Greps a worktree's AC folder", "Grep", {"path": f"{{root}}/{WT}/{AC}", "pattern": "x"}, DENY),
+        ("Greps the AC folder of a folder without config", "Grep", {"path": f"{{root}}/{BARE}/{AC}", "pattern": "x"},
+         DENY),
+        ("in a worktree Greps the main checkout's AC folder", "Grep", {"path": f"{{root}}/{AC}", "pattern": "x"}, DENY,
+         WT),
+        ("Globs an outside copy for *.cs", "Glob", {"path": f"{{outside}}/clone/{AC}", "pattern": "**/*.cs"}, DENY),
+        ("Globs an outside copy for **/StepDefinitions", "Glob",
+         {"path": f"{{outside}}/clone/{AC}", "pattern": "**/StepDefinitions/**"}, DENY),
+        # no path: the search runs in the cwd
+        ("Greps without a path in the AC folder", "Grep", {"pattern": "x"}, DENY, AC),
+        ("Globs *.cs without a path in the AC folder", "Glob", {"pattern": "**/*.cs"}, DENY, AC),
+        ("Greps without a path in an outside copy", "Grep", {"pattern": "x"}, DENY, OUTSIDE_AC),
+        ("Globs *.cs without a path in an outside copy", "Glob", {"pattern": "**/*.cs"}, DENY, OUTSIDE_AC),
+        ("Greps with a blank path in the AC folder", "Grep", {"path": "  ", "pattern": "x"}, DENY, AC),
+        # relative paths: only the copy check decides (no string names `<ac name>/`)
+        ("Greps Support relative to an outside copy", "Grep", {"path": "Support", "pattern": "x"}, DENY, OUTSIDE_AC),
+        ("reads a step definition relative to an outside copy", "Read", {"file_path": "StepDefinitions/F001/A.cs"},
+         DENY, OUTSIDE_AC),
+        ("reads Support relative to an outside copy", "Read", {"file_path": "Support/Shared/Ctx.cs"}, DENY,
+         OUTSIDE_AC),
+        ("lists an outside copy with another tool", "mcp__fs__list_directory", {"path": f"{{outside}}/clone/{AC}"},
+         DENY),
+        # shell: the cwd is a copy or lies inside one
+        ("Bash cats a step definition in an outside copy", "Bash", {"command": "cat StepDefinitions/A.cs"}, DENY,
+         OUTSIDE_AC),
+        ("Bash cats Support in an outside copy", "Bash", {"command": "cat Support/x.cs"}, DENY, OUTSIDE_AC),
+        ("Bash reaches Support from the AC folder's Features", "Bash", {"command": "cat ../Support/Shared/Ctx.cs"},
+         DENY, f"{AC}/Features"),
+        ("Bash reaches Support from an outside copy's Features", "Bash", {"command": "cat ../Support/Shared/Ctx.cs"},
+         DENY, f"{OUTSIDE_AC}/Features"),
+        # a pattern whose leading folders lead into a copy (spec amendment A1)
+        ("Globs into the AC folder from tests", "Glob",
+         {"path": "{root}/tests", "pattern": "App.AcceptanceTests/**/*.cs"}, DENY),
+        ("Globs into the AC folder from the root", "Glob", {"pattern": "tests/App.AcceptanceTests/**"}, DENY),
+        ("Globs into the AC folder with braces", "Glob",
+         {"path": "{root}/tests", "pattern": "App.AcceptanceTests/{StepDefinitions,Support}/**"}, DENY),
+        ("Globs into the AC folder with ?", "Glob",
+         {"path": "{root}/tests", "pattern": "App.AcceptanceTests/StepDefinition?/**"}, DENY),
+        ("Globs into the AC folder with [", "Glob",
+         {"path": "{root}/tests", "pattern": "App.AcceptanceTests/[S]tepDefinitions/**"}, DENY),
+        ("Greps into the AC folder by its glob", "Grep",
+         {"path": "{root}/tests", "pattern": "x", "glob": "App.AcceptanceTests/**"}, DENY),
+        ("Greps into the AC folder by the second of two globs", "Grep",
+         {"path": "{root}/tests", "pattern": "x", "glob": "*.md App.AcceptanceTests/**"}, DENY),
+        ("Greps into the AC folder by a comma-separated glob", "Grep",
+         {"path": "{root}/tests", "pattern": "x", "glob": "*.md,App.AcceptanceTests/**"}, DENY),
+        ("Globs the AC folder's Features from the AC folder", "Glob",
+         {"path": f"{{root}}/{AC}", "pattern": "Features/**"}, DENY),
+        ("Greps the AC folder with a Features glob", "Grep",
+         {"path": f"{{root}}/{AC}", "pattern": "x", "glob": "Features/**"}, DENY),
+        # still allowed: above a copy, inside it outside its isolated folders, near names, documented limits
+        ("Greps the project root", "Grep", {"path": "{root}", "pattern": "x"}, ALLOW),
+        ("Greps tests", "Grep", {"path": "{root}/tests", "pattern": "x"}, ALLOW),
+        ("Greps a clone's root", "Grep", {"path": "{outside}/clone", "pattern": "x"}, ALLOW),
+        ("Greps an outside copy's Features", "Grep", {"path": f"{{outside}}/clone/{AC}/Features", "pattern": "x"},
+         ALLOW),
+        ("reads an outside copy's sample", "Read", {"file_path": f"{{outside}}/clone/{AC}/Samples/F001/a.md"}, ALLOW),
+        ("Globs features in the AC folder's Features", "Glob", {"pattern": "*.feature"}, ALLOW, f"{AC}/Features"),
+        ("builds from inside an outside copy", "Bash", {"command": "dotnet build App.AcceptanceTests.csproj -nologo -v q"},
+         ALLOW, OUTSIDE_AC),
+        ("Greps a folder that only contains the AC name", "Grep",
+         {"path": "{root}/src/MyApp.AcceptanceTests", "pattern": "x"}, ALLOW),
+        ("Greps src/Support", "Grep", {"path": "{root}/src/Support", "pattern": "x"}, ALLOW),
+        ("reads src/Support", "Read", {"file_path": "{root}/src/Support/a.cs"}, ALLOW),
+        ("lists src with another tool", "mcp__fs__list_directory", {"path": "{root}/src"}, ALLOW),
+        ("Globs *.cs over the whole repo", "Glob", {"pattern": "**/*.cs"}, ALLOW),
+        ("Globs the AC folder's Features from the root", "Glob", {"pattern": "tests/App.AcceptanceTests/Features/**"},
+         ALLOW),
+    )
 ]
 
 # Step 12 (#17, S12-R10): the writer and the judge read and search only <refsDir>/api; the DLLs are for the compiler.
@@ -385,6 +481,7 @@ def test_guard_case(project, case):
     assert code == expected, f"{description}: expected {expected}, got {code} {reason}"
     if expected == DENY:
         assert reason, "a block must give the model a reason on stderr"
+        assert not reason.startswith(GUARD_ERROR), f"{description}: denied by a crash, not by a rule: {reason}"
     else:
         assert reason == "", "an allow must print nothing"
 
@@ -397,7 +494,7 @@ def test_case_descriptions_are_unique():
 @pytest.mark.parametrize("text", ["{not json", "", "[]", '{"tool_name": "Read", "tool_input": "x"}'])
 def test_bad_input_blocks(project, text):
     code, reason = run_guard(project, text)
-    assert code == DENY and reason
+    assert code == DENY and GUARD_ERROR in reason
 
 
 def test_ac_role_deny_carries_suffix_and_is_logged(project):
@@ -405,6 +502,33 @@ def test_ac_role_deny_carries_suffix_and_is_logged(project):
     assert code == DENY and "Do not try to work around it" in reason
     log = (project / ".workflow/guard.log").read_text(encoding="utf-8").splitlines()
     assert log[-1] == f"{W}\tRead\tdeny"
+
+
+def test_allow_is_logged_for_subagents_not_main(tmp_path):
+    """Step 20 (the allow log in main()): a subagent's allow is logged, a main-agent call is not."""
+    project = make_project(tmp_path / "proj").resolve()
+    assert run_case(project, T, "Read", {"file_path": f"{{root}}/{S1}/spec.md"}, NONE) == (ALLOW, "")
+    log_file = project / ".workflow/guard.log"
+    log = log_file.read_text(encoding="utf-8")
+    assert log.splitlines()[-1] == f"{T}\tRead\tallow"
+    assert run_case(project, MAIN, "Read", {"file_path": "{root}/src/a.cs"}, NONE) == (ALLOW, "")
+    assert log_file.read_text(encoding="utf-8") == log
+
+
+def test_sequential_numbering_option_keeps_markers_valid(tmp_path):
+    """Step 20 (timestamp_numbering): spec-kit always writes init-options.json; sequential numbering is the normal case."""
+    project = make_project(tmp_path / "proj").resolve()
+    write(project / ".specify/init-options.json", json.dumps({"feature_numbering": "sequential"}) + "\n")
+    assert run_case(project, T, "Read", {"file_path": f"{{root}}/{S1}/spec.md"}, NONE) == (ALLOW, "")
+
+
+def test_sibling_folder_with_the_project_prefix_is_outside(tmp_path):
+    """Step 20 (rel()): `<proj>Xdocs/…` is outside the project, not `docs/…` inside it."""
+    project = make_project(tmp_path / "proj").resolve()
+    sibling = Path(str(project) + "Xdocs/domain/overview.md")
+    write(sibling)
+    code, reason = run_case(project, T, "Read", {"file_path": str(sibling)}, NONE)
+    assert code == DENY and "outside the project" in reason and not reason.startswith(GUARD_ERROR), reason
 
 
 # ---- marker against R05 (project-level states) and the root fallback ------------------------------------------
@@ -499,7 +623,47 @@ def test_missing_config_allows_main_but_not_ac_roles_or_ac_skills(tmp_path):
 def test_invalid_config_blocks_everything(tmp_path, config):
     project = config_project(tmp_path, config)
     code, reason = call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})
-    assert code == DENY and "AC guard error" in reason
+    assert code == DENY and GUARD_ERROR in reason
+
+
+@pytest.mark.parametrize("critic", [v for _, v in CRITIC_INVALID], ids=[i for i, _ in CRITIC_INVALID])
+def test_invalid_critic_blocks_everything(tmp_path, critic):
+    """S17-R06: the guard checks the optional `critic` key like every other key (the reason names it)."""
+    project = config_project(tmp_path, json.dumps({**CONFIG, "critic": critic}))
+    code, reason = call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})
+    assert code == DENY and GUARD_ERROR in reason and "key critic must be" in reason
+
+
+@pytest.mark.parametrize("value", [v for _, v in FILTER_INVALID], ids=[i for i, _ in FILTER_INVALID])
+def test_invalid_test_filter_blocks_everything(tmp_path, value):
+    """S18-R10: the guard checks the optional `acTestFilter` key too (the reason names it)."""
+    project = config_project(tmp_path, json.dumps({**CONFIG, "acTestFilter": value}))
+    code, reason = call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})
+    assert code == DENY and GUARD_ERROR in reason and "key acTestFilter must be" in reason
+
+
+@pytest.mark.parametrize("change, needle", [
+    ({"python": ""}, "missing or empty key python"),
+    ({"specInputs": [5]}, "key specInputs must be a list of non-empty strings"),
+], ids=["empty string key", "list with a non-string"])
+def test_invalid_config_names_the_key(tmp_path, change, needle):
+    """Step 20 (load_config string and list keys): the config check rejects the key itself, not by crashing later."""
+    project = config_project(tmp_path, {**CONFIG, **change})
+    code, reason = call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})
+    assert code == DENY and GUARD_ERROR in reason and needle in reason, reason
+
+
+@pytest.mark.parametrize("value", [v for _, v in FILTER_VALID], ids=[i for i, _ in FILTER_VALID])
+def test_valid_test_filter_allows(tmp_path, value):
+    project = config_project(tmp_path, json.dumps({**CONFIG, "acTestFilter": value}))
+    assert call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})[0] == ALLOW
+
+
+@pytest.mark.parametrize("critic", [v for _, v in CRITIC_VALID] + ["absent"], ids=[i for i, _ in CRITIC_VALID] + ["absent"])
+def test_valid_critic_allows(tmp_path, critic):
+    config = dict(CONFIG) if critic == "absent" else {**CONFIG, "critic": critic}
+    project = config_project(tmp_path, json.dumps(config))
+    assert call(project, MAIN, "Read", {"file_path": str(project / "src/a.cs")})[0] == ALLOW
 
 
 @pytest.mark.parametrize("spec_input, project_file, folder", [
@@ -579,6 +743,33 @@ def test_main_agent_shell_paths_are_normalised(tmp_path, command, expected):
     assert call(project, MAIN, "Bash", {"command": command})[0] == expected
 
 
+def test_other_ac_layout_hides_step_definitions(tmp_path):
+    """Step 20 (isolated_text, ac_name_text): the text rules use the AC folder's own name. The default layout cannot
+    show it: `tests/App.AcceptanceTests` ends with its parent's name. Step 21: the search root now also denies the
+    Grep, so a call without any path (`query`) keeps the text rule's own test."""
+    project = config_project(tmp_path, _ac_at("qa/Shop.Specs", "Shop.Specs.csproj"))
+    write(project / "qa/Shop.Specs/Shop.Specs.csproj", "<Project />\n")
+    write(project / "qa/Shop.Specs/StepDefinitions/A.cs")
+
+    def main_call(tool, tool_input, cwd):
+        return run_guard(project, {"tool_name": tool, "tool_input": tool_input, "hook_event_name": "PreToolUse",
+                                   "cwd": str(cwd)})
+
+    grep = main_call("Grep", {"pattern": "x", "glob": "qa/Shop.Specs/StepDefinitions/**"}, project)
+    bash = main_call("Bash", {"command": "cd Shop.Specs && cat StepDefinitions/A.cs"}, project / "qa")
+    text = main_call("mcp__docs__search", {"query": "qa/Shop.Specs/StepDefinitions"}, project)
+    for code, reason in (grep, bash, text):
+        assert code == DENY and "must not look at AC step definitions" in reason, reason
+
+
+@pytest.mark.parametrize("tool, key", [("Grep", "path"), ("Grep", "glob"), ("Glob", "path")])
+def test_search_input_that_is_not_a_string_blocks(project, tool, key):
+    """Step 21: a Grep/Glob search input of another type fails closed (the search root cannot be read)."""
+    tool_input = {"pattern": "x", key: 5}
+    code, reason = run_case(project, MAIN, tool, tool_input, NONE)
+    assert code == DENY and GUARD_ERROR in reason, reason
+
+
 def test_ac_project_inside_or_around_another_project_blocks_everything(tmp_path):
     project = config_project(tmp_path, CONFIG)
     write(project / "tests/Tests.csproj", "<Project />\n")  # a project folder above the AC project
@@ -593,12 +784,16 @@ def test_ac_project_inside_or_around_another_project_blocks_everything(tmp_path)
     assert call(project, MAIN, "Read", {"file_path": str(project / "README.md")})[0] == ALLOW
 
 
-def test_refs_dir_in_a_project_folder_blocks_everything(tmp_path):
+@pytest.mark.parametrize("refs_dir, project_file, folder", [
+    ("lib/Core/refs", "lib/Core/Core.csproj", "lib/Core"),
+    ("lib/refs", "lib/Lib.csproj", "lib"),  # step 20 (implementation_overlap): a project folder one level deep
+], ids=["two levels deep", "one level deep"])
+def test_refs_dir_in_a_project_folder_blocks_everything(tmp_path, refs_dir, project_file, folder):
     """Copilot on HT PR 16: export_refs.py deletes refsDir, so it must not overlap a project folder."""
-    project = config_project(tmp_path, {**CONFIG, "refsDir": "lib/Core/refs"})
-    write(project / "lib/Core/Core.csproj", "<Project />\n")
+    project = config_project(tmp_path, {**CONFIG, "refsDir": refs_dir})
+    write(project / project_file, "<Project />\n")
     code, reason = call(project, MAIN, "Read", {"file_path": str(project / "README.md")})
-    assert code == DENY and "refsDir lib/Core/refs overlaps the implementation folder lib/Core" in reason
+    assert code == DENY and f"refsDir {refs_dir} overlaps the implementation folder {folder}" in reason
 
 
 def test_refs_dir_beside_a_root_project_is_fine(tmp_path):

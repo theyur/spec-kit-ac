@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from acproject import (AC, CONFIG, EXTENSION, FEATURE_FOLDERS, PAYLOAD, feature_setup, feature_tag,
+from acproject import (AC, CONFIG, CRITIC_INVALID, CRITIC_VALID, EXTENSION, FEATURE_FOLDERS, PAYLOAD, feature_setup, feature_tag,
                        make_project, run_script, write)
 
 S1, S2 = "specs/001-alpha", "specs/002-beta"
@@ -84,6 +84,19 @@ def test_feature_errors(project, setup, arg, text):
 def test_config_test_framework_invalid(project, config):
     write(project / ".workflow/config.json", json.dumps(config))
     failed(run_script(project, "ac_feature.py"), 1, "testFramework")
+
+
+@pytest.mark.parametrize("critic", [v for _, v in CRITIC_VALID], ids=[i for i, _ in CRITIC_VALID])
+def test_config_critic_valid(project, critic):
+    """S17-R06: each valid form of the optional `critic` key loads; validation leaves it as it is."""
+    write(project / ".workflow/config.json", json.dumps({**CONFIG, "critic": critic}))
+    assert json.loads(ok(run_script(project, "ac_feature.py")))["featureDir"]
+
+
+@pytest.mark.parametrize("critic", [v for _, v in CRITIC_INVALID], ids=[i for i, _ in CRITIC_INVALID])
+def test_config_critic_invalid(project, critic):
+    write(project / ".workflow/config.json", json.dumps({**CONFIG, "critic": critic}))
+    failed(run_script(project, "ac_feature.py"), 1, 'key critic must be {"model": <fable|opus|sonnet|haiku>')
 
 
 def test_feature_all(project):
@@ -1428,7 +1441,7 @@ def test_export_refs_needs_config(project):
 
 def test_installed_layout_has_every_script(project):
     names = sorted(p.name for p in (project / EXTENSION / "scripts").glob("*.py"))
-    assert names == ["ac_feature.py", "ac_lock.py", "aclib.py", "changed_files.py", "check_acceptance.py",
+    assert names == ["ac_feature.py", "ac_lock.py", "ac_scope.py", "aclib.py", "changed_files.py", "check_acceptance.py",
                      "check_features.py", "clear_generated.py", "export_refs.py", "extract_feedback.py",
                      "init_config.py", "init_detect.py", "init_scaffold.py", "init_verify.py", "new_analyze.py",
                      "new_run.py", "record_skips.py", "smoke_test.py", "summarize_trx.py", "task_message.py"]
@@ -1671,3 +1684,138 @@ def test_summarize_trx_only_current(trx_project):
     assert "Not part of this analysis (--current): 3 result(s) of other features" in regression
     assert "not passed: F001/AC-002." in regression
     failed(run_script(p, "summarize_trx.py", "ac-results.trx", "x.md", "--only-current"), 1, "needs --current")
+
+
+# ---- Gate-script behaviour pinned by the mutation baseline (step 23) ----------------------------------------------
+# At the end of the file on purpose: every mutant of a script runs this whole file with `pytest -x`, so tests here
+# run only for mutants that nothing above has already killed (an earlier placement would slow every shard).
+
+def once(text, old, new):
+    """`text` with its only `old` replaced by `new` (fails if a fixture edit made `old` vanish or repeat)."""
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+def test_changed_files_judge(git_project):
+    """The judge may write only its own analysis's judge report."""
+    p = git_project
+    ok(run_script(p, "new_run.py", "write"))
+    end_run(p)
+    ok(run_script(p, "new_analyze.py"))  # analyze-1
+    ok(run_script(p, "changed_files.py", "snapshot"))
+    report = p / S1 / "ac/runs/run-001/analyze-1/judge-report.md"
+    write(report)
+    out = ok(run_script(p, "changed_files.py", "check", "ac-test-fail-judge"))
+    assert f"added: {S1}/ac/runs/run-001/analyze-1/judge-report.md" in out.splitlines() and "OUTSIDE" not in out
+
+    ok(run_script(p, "new_analyze.py"))  # analyze-2
+    ok(run_script(p, "changed_files.py", "snapshot"))
+    write(report, "rewritten by the next analysis\n")  # new content: the same text would keep its hash
+    write(p / "src/App.Core/Leak.cs")
+    result = run_script(p, "changed_files.py", "check", "ac-test-fail-judge")
+    failed(result, 1, "isolation breach, 2 file(s)")
+    assert f"changed: {S1}/ac/runs/run-001/analyze-1/judge-report.md   <-- OUTSIDE ALLOWLIST" in result.stdout
+
+
+def test_changed_files_needs_git(project):
+    """Without git the snapshot fails with the git error; it never writes a snapshot of nothing."""
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    if subprocess.run(["git", "rev-parse", "--git-dir"], cwd=project, capture_output=True).returncode == 0:
+        pytest.skip("the temp folder is inside a git work tree")
+    result = run_script(project, "changed_files.py", "snapshot")
+    failed(result, 1, "FAIL: git ls-files")
+    assert "failed" in result.stdout + result.stderr and "Snapshot of" not in result.stdout
+    assert not list(project.rglob("ac-changed-files-snapshot.json"))
+
+
+def test_changed_files_states(git_project):
+    """A check prints each change with its state, and says so when nothing changed."""
+    p = git_project
+    old, new = AC + "/StepDefinitions/F001/Old.cs", AC + "/StepDefinitions/F001/New.cs"
+    write(p / old)
+    ok(run_script(p, "new_run.py", "write"))
+    ok(run_script(p, "changed_files.py", "snapshot"))
+    assert "No files changed" in ok(run_script(p, "changed_files.py", "check", "ac-test-writer")).splitlines()
+
+    ok(run_script(p, "new_run.py", "write"))
+    ok(run_script(p, "changed_files.py", "snapshot"))
+    (p / old).unlink()
+    write(p / new)
+    lines = ok(run_script(p, "changed_files.py", "check", "ac-test-writer")).splitlines()
+    assert f"removed: {old}" in lines and f"added: {new}" in lines and "No files changed" not in lines
+
+
+@pytest.mark.parametrize("args", [["check", "ac-unknown"], ["check"], ["check", "ac-test-writer", "extra"],
+                                  ["snapshot", "extra"], []])
+def test_changed_files_usage(git_project, args):
+    """Any other command line is a usage error, before the snapshot or the marker is looked at."""
+    failed(run_script(git_project, "changed_files.py", *args), 1, "Usage: changed_files.py snapshot | check <")
+
+
+def test_check_acceptance_section_bounds(acceptance):
+    """A section runs from the line under its heading to the next `## ` heading."""
+    empty = once(ACCEPTANCE, "## Acceptance criteria\n", "## Acceptance criteria\n## Notes\n")
+    write(acceptance / S1 / "acceptance.md", empty)
+    result = check_acceptance(acceptance)
+    failed(result, 1)
+    assert "no AC items" in result.stdout
+
+    tight = once(ACCEPTANCE, "## Acceptance criteria\n\n### AC-001", "## Acceptance criteria\n### AC-001")
+    write(acceptance / S1 / "acceptance.md", tight)
+    assert "OK: 2 item(s); 2 FR and 2 scenario(s) covered, 1 not testable" in ok(check_acceptance(acceptance))
+
+
+def test_check_acceptance_scenarios_need_their_heading(acceptance):
+    """A story's numbered lines are scenarios only after its "Acceptance Scenarios" line."""
+    story = "### User Story 2 - Report (Priority: P2)\n\n1. a numbered note, not a scenario\n\n### Edge Cases"
+    write(acceptance / S1 / "spec.md", once(SPEC, "### Edge Cases", story))
+    assert "OK: 2 item(s); 2 FR and 2 scenario(s) covered, 1 not testable" in ok(check_acceptance(acceptance))
+
+    write(acceptance / S1 / "acceptance.md", once(ACCEPTANCE, "FR-002, US1-AS2", "FR-002, US1-AS2, US2-AS1"))
+    result = check_acceptance(acceptance)
+    failed(result, 1)
+    assert "AC-002: reference US2-AS1 is not in spec.md" in result.stdout
+
+
+def test_check_features_line_numbers(project):
+    """A problem names its 1-based line."""
+    text = once(GOOD, "    Then the login succeeds", "    Thn the login succeeds")  # line 10
+    failed(check(project, text), 1, "Login.feature:10: not a Gherkin step")
+
+
+@pytest.mark.parametrize("fence", ['"""', "```"])
+def test_check_features_doc_strings(project, fence):
+    """Text inside a doc string is not checked as steps; the lines after it are."""
+    block = f'    When "ann" logs in with "pw"\n      {fence}\n      free text, not a step\n      {fence}\n'
+    text = once(GOOD, '    When "ann" logs in with "pw"\n', block)
+    assert "OK: 2 scenario(s)" in ok(check(project, text))
+    failed(check(project, once(text, "    Then the login succeeds", "    Thn the login succeeds")), 1,
+           "not a Gherkin step")
+
+
+def test_check_features_rule(project):
+    """`Rule:` ends the scenario before it; an Outline's `Examples:` table still belongs to its scenario."""
+    ruled = once(GOOD, "    Then the login succeeds\n", "    Then the login succeeds\n\n  Rule: failures\n")
+    assert "OK: 2 scenario(s)" in ok(check(project, ruled))
+    stray = once(GOOD, "    Then the login succeeds\n", "    Then the login succeeds\n\n  Rule: failures\n    Given x\n")
+    failed(check(project, stray), 1, "step outside a scenario")
+
+
+def test_check_features_and_takes_the_step_before(project):
+    """`And` takes the kind of the step directly before it."""
+    text = once(GOOD, '    When "ann" logs in with "pw"\n', '    When "ann" logs in with "pw"\n    And "ann" waits\n')
+    assert "OK: 2 scenario(s)" in ok(check(project, text))
+    text = once(GOOD, '    When "ann" logs in with "pw"\n', '    Given "ann" exists\n    And "ann" waits\n')
+    failed(check(project, text), 1, "needs a When and a Then step: Scenario: Login succeeds")
+
+
+def test_check_features_background(project):
+    """Background steps count for every scenario's When/Then check; without one, each scenario stands alone."""
+    text = once(GOOD, '    Given a user "ann"\n', '    Given a user "ann"\n    When "ann" opens the app\n')
+    text = once(text, '    When "ann" logs in with "pw"\n', "")
+    assert "OK: 2 scenario(s)" in ok(check(project, text))
+    plain = once(GOOD, '  Background:\n    Given a user "ann"\n\n', "")
+    assert "OK: 2 scenario(s)" in ok(check(project, plain))
+    failed(check(project, once(plain, '    When "ann" logs in with "pw"\n', "")), 1,
+           "needs a When and a Then step: Scenario: Login succeeds")

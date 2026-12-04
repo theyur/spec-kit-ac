@@ -4,7 +4,8 @@ Usage: init_verify.py
 Prints one line per check (PASS / FAIL / SKIP) and a total; exit 1 on any FAIL. A failed build prints its error and
 warning lines (codes and files) under the FAIL line.
 Temporary files only: the feature specs/999-speckit-ac-check/ (tag F999), its folders Features/F999/,
-Samples/F999/ and StepDefinitions/F999/ in the AC project, and .workflow/init-check/. They are removed at the end,
+Samples/F999/ and StepDefinitions/F999/ in the AC project, a second feature file Features/F998/ (no spec folder; it
+gives the test run a feature the filter must leave out), and .workflow/init-check/. They are removed at the end,
 whatever happens; the product's projects are never written. A last check compares the working tree's content hashes
 with a snapshot taken after the first builds (build output and refsDir excluded) and fails on any leftover.
 """
@@ -24,6 +25,7 @@ import changed_files  # noqa: E402
 SCRIPTS = Path(__file__).resolve().parent
 FEATURE_DIR = "specs/999-speckit-ac-check"
 NUMBER, TAG = "999", "F999"
+OTHER_TAG = "F998"
 RESULTS = ".workflow/init-check"
 DIAGNOSTIC = re.compile(r"\b(error|warning)\s+[A-Z]{2,}\d+", re.IGNORECASE)
 MAX_LINES = 40
@@ -74,6 +76,15 @@ Scenario Outline: Doubling other numbers
 
 @AC-003
 Scenario: Unbound step
+  Given a step nobody has bound
+  When it is doubled
+  Then the result is 4
+"""
+OTHER_FEATURE = """@F998
+Feature: speckit-ac init check (other feature)
+
+@AC-901
+Scenario: Other feature
   Given a step nobody has bound
   When it is doubled
   Then the result is 4
@@ -175,6 +186,7 @@ class Verify:
         self.feature = self.feature_paths["Features"] / "check.feature"
         self.steps = self.feature_paths["StepDefinitions"] / "InitCheckSteps.cs"
         self.warning = self.feature_paths["StepDefinitions"] / "AcInitCheckWarning.cs"
+        self.other_dir = root / f"{ac}/Features/{OTHER_TAG}"
         self.snapshot = None
 
     # ---- temporary files -------------------------------------------------------------------------------------
@@ -182,7 +194,7 @@ class Verify:
     def temp_paths(self) -> list[Path]:
         specs = self.root / "specs"
         numbered = sorted(specs.glob(f"{NUMBER}-*")) if specs.is_dir() else []
-        return [*numbered, *self.feature_paths.values(), self.root / RESULTS]
+        return [*numbered, *self.feature_paths.values(), self.other_dir, self.root / RESULTS]
 
     def write_temp_files(self):
         aclib.write_text(self.spec, SPEC)
@@ -190,6 +202,7 @@ class Verify:
         aclib.write_text(self.sample, "golden sample\n")
         aclib.write_text(self.feature, FEATURE)
         aclib.write_text(self.steps, STEPS)
+        aclib.write_text(self.other_dir / "other.feature", OTHER_FEATURE)
 
     def remove_temp_files(self):
         for path in self.temp_paths():
@@ -357,8 +370,7 @@ class Verify:
         self.checks.ok(listing.returncode == 0 and not in_solution, "[7]", "the AC project is not in the solution",
                        tail(listing) if listing.returncode else ["the solution lists the AC project"])
         analyze = f"{RESULTS}/analyze"
-        test = run(self.config_command("acTestCommand", acProject=self.cfg["acProject"], analyzeDir=analyze),
-                   self.root)
+        test = run(shlex.split(aclib.ac_test_command(self.cfg, analyze)), self.root)
         trx = self.root / analyze / "ac-results.trx"
         if not self.checks.ok(trx.is_file(), "[7]", f"acTestCommand writes {analyze}/ac-results.trx", tail(test)):
             return
@@ -378,8 +390,25 @@ class Verify:
             problems.append("tags @F999 @AC-001 missing")
         if "a step nobody has bound" not in text:
             problems.append("the step trace of the unbound scenario is missing")
-        self.checks.ok(not problems, "[7]", "results: bound scenario passed, unbound pending, tags and step trace shown",
-                       problems)
+        if f"| {OTHER_TAG} |" not in text.split("## Regression (other features)")[-1]:
+            problems.append(f"no result of the second feature {OTHER_TAG} in the regression section")
+        return self.checks.ok(not problems, "[7]", "results: bound scenario passed, unbound pending, tags and step "
+                              f"trace shown, {OTHER_TAG} in the regression", problems)
+
+    def filtered_run(self):
+        if "acTestFilter" not in self.cfg:
+            self.checks.add("SKIP", "[8]", "feature filter: no acTestFilter in the config (every analyze run is full)")
+            return
+        filtered = f"{RESULTS}/filtered"
+        test = run(shlex.split(aclib.ac_test_command(self.cfg, filtered, TAG)), self.root)
+        trx = self.root / filtered / "ac-results.trx"
+        if not self.checks.ok(trx.is_file(), "[8]", f"acTestCommand + acTestFilter writes {filtered}/ac-results.trx",
+                              tail(test)):
+            return
+        md = self.root / RESULTS / "filtered.md"
+        summary = script(self.root, "summarize_trx.py", str(trx), str(md), "--current", TAG, "--scope", "current")
+        self.checks.ok(summary.returncode == 0, "[8]", f"acTestFilter selects only {TAG} (none of {OTHER_TAG})",
+                       tail(summary))
 
     def leftovers(self):
         after = self.tree()
@@ -388,6 +417,13 @@ class Verify:
                        changed[:MAX_LINES] + ["(build side effects such as packages.lock.json can cause this)"])
 
     def run_all(self):
+        specs = self.root / "specs"
+        real = sorted(d.name for n in (NUMBER, OTHER_TAG[1:]) for d in (specs.glob(f"{n}-*") if specs.is_dir() else [])
+                      if d.is_dir() and d.name != Path(FEATURE_DIR).name)
+        if real:
+            raise aclib.AcError("the check uses the feature numbers 999 and 998 for temporary features, but this project "
+                                f"has real feature folder(s): {', '.join('specs/' + n for n in real)}. Nothing was "
+                                "changed; the check cannot run in this project (delete nothing).")
         existing = [aclib.rel_posix(self.root, p) for p in self.temp_paths() if p.exists()]
         if existing:
             raise aclib.AcError("temporary paths of the check already exist (a previous run was interrupted?): "
@@ -400,7 +436,8 @@ class Verify:
                 self.export()
                 self.ref_mode()
                 self.feature_check()
-                self.test_run()
+                if self.test_run():
+                    self.filtered_run()
         finally:
             self.remove_temp_files()
             if self.snapshot is not None:

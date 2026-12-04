@@ -31,6 +31,7 @@ AC_ID = re.compile(r"\bAC-(\d{3,})\b", re.IGNORECASE)
 ITEM_HEADING = re.compile(r"^###\s+(AC-\d{3,})\b", re.IGNORECASE)
 SCOPE = re.compile(r"Scope\s*\(\s*Tag\s*=\s*\"@?(F\d{3,})\"", re.IGNORECASE)
 ONLY_CURRENT = "Not part of this analysis (--current)"
+CURRENT_SCOPE = re.compile(r"^Scope: current\b", re.MULTILINE)  # a current-feature run (step 18): no regression
 SMOKE_FEATURE = "specs/999-speckit-ac-smoke"
 MARKER = ".workflow/active-run.json"
 EXPECTATIONS = {"fault-001": "001", "pass": None, "superseded-002": "002"}
@@ -271,6 +272,10 @@ class Checker:
                 self.ok(verdicts.get(key) == {"IMPLEMENTATION_FAULT"}, f"{key} judged IMPLEMENTATION_FAULT",
                         f"judged {', '.join(sorted(verdicts.get(key, ()))) or 'nothing'}")
         else:  # superseded-002
+            if CURRENT_SCOPE.search(results_text):
+                self.record("FAIL", "F001 results ran",
+                            "ac-results.md is a current-feature run (no regression): run /speckit-ac-tests-analyze "
+                            "002 full")
             if ONLY_CURRENT in results_text:
                 self.record("FAIL", "F001 results are detailed",
                             "ac-results.md was written with --only-current: run /speckit-ac-tests-analyze for 002 "

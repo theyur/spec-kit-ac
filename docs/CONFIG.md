@@ -21,7 +21,9 @@ then run `/speckit-ac-init` again to verify. The guard and the workflow scripts
 | `acRefBuildCommand` | string | The one Bash command the translator and writer may run: the reference-mode build of the AC project. Compared after collapsing whitespace. | guard, commands |
 | `unitTestCommand` | string | Unit test command; `{project}` is replaced. | commands |
 | `acTestCommand` | string | AC test command; `{acProject}` and `{analyzeDir}` are replaced. | commands |
+| `acTestFilter` | string, **optional** | Appended to `acTestCommand` for a current-feature `/speckit-ac-tests-analyze` run, with `{tag}` replaced by the feature tag (`F003`): selects that feature's tests by the category Reqnroll makes of the feature tag. Absent: every run is full. Init always writes it (per pair, below); configs from 0.1.4 and earlier have none. | `ac_scope.py`, `init_verify.py` |
 | `testFramework` | string | Test framework of the AC project: `xunit2`, `xunit3`, `nunit` or `mstest`. The test writer uses its assertion API. | commands (writer task message) |
+| `critic` | object, **optional** | The model `/speckit-ac-critic` starts the critic sub-agent on: `{"model": "<fable\|opus\|sonnet\|haiku>", "effort": "<low\|medium\|high\|xhigh\|max>"}`, or `{"model": "inherit"}` for the main agent's model (no `model` / `effort` passed). Absent: Fable / high. Init always writes it; configs from 0.1.4 and earlier have none. | critic command |
 
 ### Commands per framework and runner
 
@@ -34,6 +36,7 @@ otherwise VSTest.
 | `unitTestCommand` | `dotnet test {project}` | `dotnet test --project {project}` |
 | `acTestCommand` | `dotnet test {acProject} --no-build --results-directory {analyzeDir} --logger "trx;LogFileName=ac-results.trx"` | `dotnet test --project {acProject} --no-build --results-directory {analyzeDir} <TRX option>` |
 | TRX option | — | xUnit v3: `--report-xunit-trx --report-xunit-trx-filename ac-results.trx`; NUnit, MSTest: `--report-trx --report-trx-filename ac-results.trx` |
+| `acTestFilter` | xUnit v2, xUnit v3, NUnit: `--filter Category={tag}`; MSTest: `--filter TestCategory={tag}` | xUnit v3: `--filter-trait Category={tag}`; NUnit: `--filter Category={tag}`; MSTest: `--filter TestCategory={tag}` |
 
 `acRefBuildCommand` is always `dotnet build <acProject> -p:AcRefMode=true -nologo -v q`.
 
@@ -59,8 +62,16 @@ up in commands that are split on spaces.
 
 Rules checked by the guard and the scripts:
 
-- every key is present, strings are non-empty, lists contain only non-empty strings, `testFramework`
-  is one of its four values;
+- every key except `critic` and `acTestFilter` is present, strings are non-empty, lists contain only non-empty strings,
+  `testFramework` is one of its four values;
+- `critic`, when present, is exactly `{"model", "effort"}` with a model from `fable`, `opus`, `sonnet`,
+  `haiku` and an effort from `low`, `medium`, `high`, `xhigh`, `max`, or exactly `{"model": "inherit"}`
+  (values are case-sensitive; `null`, `{}` or an extra key are invalid). The guard checks it too, although
+  it does not use it, so a broken `critic` blocks every tool call like any other broken key;
+- `acTestFilter`, when present, is a non-empty string that contains `{tag}`. The guard checks it too. A
+  current-feature run whose results include another feature's fails `summarize_trx.py` (the filter selected
+  other features), and so does a result whose feature cannot be told: every Reqnroll test carries its
+  `Features/FNNN/` folder in its class name, so that only happens with a wrong filter;
 - `solution`, `acProjectDir`, `acProject`, `refsDir` and every `specInputs`, `acSurfaceProjects` and
   `unitTestProjects` entry are project-relative paths below the root (normalised:
   `./tests\App.AcceptanceTests/` is stored as `tests/App.AcceptanceTests`; empty, `.`, absolute,
@@ -99,7 +110,9 @@ Example:
   "acRefBuildCommand": "dotnet build tests/App.AcceptanceTests/App.AcceptanceTests.csproj -p:AcRefMode=true -nologo -v q",
   "unitTestCommand": "dotnet test --project {project}",
   "acTestCommand": "dotnet test --project {acProject} --no-build --results-directory {analyzeDir} --report-xunit-trx --report-xunit-trx-filename ac-results.trx",
-  "testFramework": "xunit3"
+  "acTestFilter": "--filter-trait Category={tag}",
+  "testFramework": "xunit3",
+  "critic": {"model": "fable", "effort": "high"}
 }
 ```
 
@@ -120,7 +133,7 @@ placeholder `<UPPER_SNAKE>` is the key `upperSnake` (see `## Your task message` 
 | `specs/NNN-x/ac/sources.lock`, `features.lock` | lock files (written only by `ac_lock.py`) |
 | `specs/NNN-x/ac/runs/translate-NNN/` | `translation-report.md`, `skipped.json` |
 | `specs/NNN-x/ac/runs/run-NNN/` | `input-feedback.md`, `writer-report.md` |
-| `specs/NNN-x/ac/runs/run-NNN/analyze-K/` | `ac-results.trx` (local only, git-ignored), `ac-results.md`, `judge-report.md`, `writer-feedback.md` |
+| `specs/NNN-x/ac/runs/run-NNN/analyze-K/` | `ac-scope.json` (the run's scope and test command, from `ac_scope.py plan`), `ac-results.trx` (local only, git-ignored), `ac-results.md` (its `Scope:` and `Date:` lines record a current-feature or full run), `judge-report.md`, `writer-feedback.md` |
 | `<acProjectDir>/Features/FNNN/`, `Samples/FNNN/` | `.feature` files; golden samples |
 | `<acProjectDir>/StepDefinitions/FNNN/`, `Support/FNNN/`, `Support/Shared/` | step definitions and helpers |
 

@@ -269,7 +269,8 @@ def test_detect_several_solutions(tmp_path):
 def config_args(**overrides):
     values = {"solution": "App.slnx", "surface": ["src/App.Core/App.Core.csproj"],
               "unit_tests": ["tests/App.Tests/App.Tests.csproj"], "ac_project_dir": "tests/App.AcceptanceTests",
-              "refs_dir": "artifacts/refs", "spec_input": [], "framework": "xunit3", "runner": "mtp"}
+              "refs_dir": "artifacts/refs", "spec_input": [], "framework": "xunit3", "runner": "mtp",
+              "critic_model": "fable", "critic_effort": None}
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -287,6 +288,7 @@ def test_config_per_recipe(config, aclib, tmp_path, pair):
     assert cfg["acProject"] == "tests/App.AcceptanceTests/App.AcceptanceTests.csproj"
     assert cfg["python"] == "uv run --no-project python -I" and cfg["testFramework"] == framework
     assert cfg["acRefBuildCommand"] == f"dotnet build {cfg['acProject']} -p:AcRefMode=true -nologo -v q"
+    assert cfg["critic"] == aclib.critic_setting({}) == aclib.DEFAULT_CRITIC and list(cfg)[-1] == "critic"
     for token in ("{acProject}", "{analyzeDir}", "ac-results.trx", "--no-build", "--results-directory {analyzeDir}"):
         assert token in cfg["acTestCommand"]
     if runner == "mtp":
@@ -335,6 +337,41 @@ def test_config_refs_dir(config, aclib, tmp_path, refs_dir, ok):
             config.build(args, tmp_path)
 
 
+def test_config_refs_dir_beside_a_root_project(config, aclib, tmp_path):
+    """A single-project repository: the root .csproj does not make every refsDir an implementation folder."""
+    cfg = config.build(config_args(refs_dir="refs"), tmp_path)
+    write(tmp_path / "App.csproj", "<Project />\n")
+    assert aclib.validate_config(dict(cfg), tmp_path) == cfg
+    write(tmp_path / "refs/Inner/Inner.csproj", "<Project />\n")  # a project inside refsDir still fails
+    with pytest.raises(aclib.AcError, match="refsDir refs overlaps the implementation folder refs/Inner"):
+        aclib.validate_config(dict(cfg), tmp_path)
+
+
+@pytest.mark.parametrize("change", [{"schemaVersion": 2}, {"schemaVersion": None}, None])
+def test_config_schema_version(config, aclib, tmp_path, change):
+    """A config of another schema, or one that is not an object, gets the named error (not a crash)."""
+    cfg = config.build(config_args(), tmp_path)
+    bad = [cfg] if change is None else {**cfg, **change}
+    with pytest.raises(aclib.AcError, match="schemaVersion must be 1"):
+        aclib.validate_config(bad)
+
+
+@pytest.mark.parametrize("value", ["", "   ", 5, None])
+def test_config_string_keys(config, aclib, tmp_path, value):
+    """A string key that is empty, blank or not a string gets the named error (not a crash)."""
+    cfg = {**config.build(config_args(), tmp_path), "python": value}
+    with pytest.raises(aclib.AcError, match="missing or empty key python$"):
+        aclib.validate_config(cfg)
+
+
+@pytest.mark.parametrize("value", ["docs/domain", [5], ["  "], [""], ["docs/domain", 5], None])
+def test_config_list_keys(config, aclib, tmp_path, value):
+    """A list key that is not a list, or holds a blank or non-string item, gets the named error (not a crash)."""
+    cfg = {**config.build(config_args(), tmp_path), "specInputs": value}
+    with pytest.raises(aclib.AcError, match="key specInputs must be a list of non-empty strings$"):
+        aclib.validate_config(cfg)
+
+
 @pytest.mark.parametrize("override,key", [({"solution": "../../other/App.slnx"}, "solution"),
                                           ({"surface": ["../other/Secret.csproj"]}, "acSurfaceProjects"),
                                           ({"unit_tests": ["C:/other/Other.Tests.csproj"]}, "unitTestProjects")])
@@ -361,6 +398,83 @@ def test_config_script_writes_once(tmp_path):
     assert written["specInputs"] == ["docs/domain"] and written["unitTestProjects"] == []
     again = run_script(project, "init_config.py", *args)
     assert again.returncode == 1 and "never overwritten" in again.stderr
+
+
+@pytest.mark.parametrize("model,effort,expected", [
+    ("fable", None, {"model": "fable", "effort": "high"}),
+    ("opus", "medium", {"model": "opus", "effort": "medium"}),
+    ("sonnet", None, {"model": "sonnet", "effort": "high"}),
+    ("inherit", None, {"model": "inherit"}),
+])
+def test_config_critic(config, aclib, tmp_path, model, effort, expected):
+    """S17-R03: the critic key is always written; a named model defaults to aclib's effort."""
+    cfg = config.build(config_args(critic_model=model, critic_effort=effort), tmp_path)
+    assert cfg["critic"] == expected and aclib.critic_setting(cfg) == expected
+
+
+def test_config_critic_inherit_with_effort_is_refused(config, tmp_path):
+    with pytest.raises(Exception, match="--critic-effort is not allowed with --critic-model inherit"):
+        config.build(config_args(critic_model="inherit", critic_effort="high"), tmp_path)
+
+
+@pytest.mark.parametrize("flags,code", [
+    (["--critic-model", "inherit", "--critic-effort", "high"], 1),
+    (["--critic-model", "gpt"], 2),
+    (["--critic-effort", "extreme"], 2),
+], ids=["inherit with effort", "unknown model", "unknown effort"])
+def test_config_script_critic_refused(tmp_path, flags, code):
+    project = make_project(tmp_path / "p", config=None)
+    result = run_script(project, "init_config.py", "--solution", "App.slnx", "--surface", "src/App.Core/App.Core.csproj",
+                        "--ac-project-dir", AC, "--framework", "xunit3", "--runner", "mtp", *flags)
+    assert result.returncode == code, result.stderr
+    assert not (project / ".workflow/config.json").exists()
+
+
+def test_config_script_writes_the_critic(tmp_path):
+    project = make_project(tmp_path / "p", config=None)
+    result = run_script(project, "init_config.py", "--solution", "App.slnx", "--surface", "src/App.Core/App.Core.csproj",
+                        "--ac-project-dir", AC, "--framework", "xunit3", "--runner", "mtp", "--critic-model", "inherit")
+    assert result.returncode == 0, result.stderr
+    written = json.loads((project / ".workflow/config.json").read_text(encoding="utf-8"))
+    assert written["critic"] == {"model": "inherit"}
+
+
+def test_critic_lists_match_the_guard(aclib):
+    """S17-R06: the guard keeps its own copy of the critic value lists (it is standalone); they must be equal."""
+    guard = load("guard", PAYLOAD / "hooks")
+    assert guard.CRITIC_MODELS == aclib.CRITIC_MODELS and guard.CRITIC_EFFORTS == aclib.CRITIC_EFFORTS
+    assert aclib.critic_setting(None) == aclib.critic_setting(dict(CONFIG)) == {"model": "fable", "effort": "high"}
+    assert "critic" not in CONFIG  # the shared fixture stays a 0.1.4-shaped config (S17-R09)
+
+
+def test_test_filter_rule_matches_the_guard(aclib):
+    """S18-R10: the guard's copy of the acTestFilter rule says the same."""
+    assert load("guard", PAYLOAD / "hooks").TEST_FILTER_RULE == aclib.TEST_FILTER_RULE
+    assert "acTestFilter" not in CONFIG  # the shared fixture stays a 0.1.4-shaped config (every run full)
+
+
+# S18-R12: the feature filter per pair, verified for real with SDK 11.0.100 and Reqnroll 3.3.4 (step 18).
+FILTERS = {("xunit2", "vstest"): "--filter Category={tag}", ("xunit3", "vstest"): "--filter Category={tag}",
+           ("nunit", "vstest"): "--filter Category={tag}", ("mstest", "vstest"): "--filter TestCategory={tag}",
+           ("xunit3", "mtp"): "--filter-trait Category={tag}", ("nunit", "mtp"): "--filter Category={tag}",
+           ("mstest", "mtp"): "--filter TestCategory={tag}"}
+
+
+def test_config_writes_the_feature_filter(config, aclib, tmp_path):
+    assert set(FILTERS) == set(config.RECIPES)
+    for (framework, runner), expected in FILTERS.items():
+        cfg = config.build(config_args(framework=framework, runner=runner), tmp_path)
+        assert cfg["acTestFilter"] == expected, (framework, runner)
+        keys = list(cfg)
+        assert keys.index("acTestFilter") == keys.index("acTestCommand") + 1
+        assert aclib.ac_test_command(cfg, "out", "F003").endswith(" " + expected.replace("{tag}", "F003"))
+
+
+@pytest.mark.parametrize("critic", ["fable", 1, None, {"model": "Fable", "effort": "high"}])
+def test_critic_setting_refuses_an_invalid_critic(aclib, critic):
+    """Review nit: an unvalidated config with a broken `critic` gives the config message, not a raw error."""
+    with pytest.raises(aclib.AcError, match="key critic must be"):
+        aclib.critic_setting({**CONFIG, "critic": critic})
 
 
 HOST = "src/App.Host/App.Host.csproj"
@@ -635,12 +749,24 @@ def fake_dotnet(module, project, monkeypatch, handler):
 
 
 def test_verify_refuses_existing_temporary_paths(tmp_path):
-    for leftover in ("specs/999-old/spec.md", f"{AC}/Features/F999/x.feature"):
+    for leftover in ("specs/999-speckit-ac-check/spec.md", f"{AC}/Features/F999/x.feature"):
         project = make_project(tmp_path / leftover.split("/")[0] / "p")
         write(project / leftover)
         result = run_script(project, "init_verify.py")
         assert result.returncode == 1 and "already exist" in result.stderr
         assert (project / leftover).is_file()  # nothing deleted
+
+
+@pytest.mark.parametrize("real", ["specs/998-real", "specs/999-real"])
+def test_verify_refuses_a_real_feature_998_or_999(tmp_path, real):
+    """Local review: the check's temporary features use 998 and 999; a real one is named, never called a leftover."""
+    project = make_project(tmp_path / "p")
+    write(project / real / "spec.md")
+    write(project / AC / "Features/F998/real.feature")
+    result = run_script(project, "init_verify.py")
+    assert result.returncode == 1 and f"real feature folder(s): {real}" in result.stderr
+    assert "already exist" not in result.stderr and "delete nothing" in result.stderr
+    assert (project / AC / "Features/F998/real.feature").is_file()
 
 
 def test_verify_stops_after_a_failed_build(tmp_path, monkeypatch, capsys):
@@ -679,9 +805,10 @@ def test_verify_cleans_up_after_failures(tmp_path, monkeypatch, capsys):
     assert "FAIL [4] dotnet tool restore (ilspycmd)\n    error NU1101" in out
     assert "PASS [6] check_features.py" in out  # the real feature check, valid and broken variants
     assert "FAIL [7] acTestCommand writes .workflow/init-check/analyze/ac-results.trx" in out
+    assert "[8]" not in out  # the filtered run needs a passing unfiltered run (S18-R04)
     assert "PASS [9] no leftovers" in out
     for path in ("specs/999-speckit-ac-check", f"{AC}/Features/F999", f"{AC}/Samples/F999",
-                 f"{AC}/StepDefinitions/F999", ".workflow/init-check"):
+                 f"{AC}/StepDefinitions/F999", f"{AC}/Features/F998", ".workflow/init-check"):
         assert not (project / path).exists(), path
 
 
@@ -696,6 +823,77 @@ def test_verify_reports_leftovers(tmp_path, monkeypatch, capsys):
     verify.run_all()
     out = capsys.readouterr().out
     assert "FAIL [9] no leftovers" in out and "src/App.Core/Generated.cs" in out
+
+
+def verify_trx(rows):
+    """A TRX of init_verify's temporary features: rows are (feature tag, scenario name, outcome)."""
+    results = tests = ""
+    for i, (tag, name, outcome) in enumerate(rows):
+        pending = ('<Output><StdOut>Given a step nobody has bound</StdOut><ErrorInfo><Message>PendingStepException'
+                   '</Message></ErrorInfo></Output>' if outcome == "Failed" else "")
+        results += f'<UnitTestResult testId="{i}" testName="{name}" outcome="{outcome}">{pending}</UnitTestResult>'
+        tests += f'<UnitTest id="{i}"><TestMethod className="SpeckitAcInitCheck.Features.{tag}.CheckFeature" /></UnitTest>'
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/'
+            f'TeamTest/2010"><Results>{results}</Results><TestDefinitions>{tests}</TestDefinitions></TestRun>\n')
+
+
+F999_ROWS = [("F999", "Doubling", "Passed"), ("F999", "Unbound step", "Failed")]
+F998_ROWS = [("F998", "Other feature", "Failed")]
+
+
+def filter_project(tmp_path, monkeypatch, filtered_rows, with_filter=True):
+    """init_verify with every dotnet call stubbed; `dotnet test` writes a TRX: F999 + F998 unfiltered, `filtered_rows`
+    when the call carries the feature filter."""
+    project = git_project(tmp_path)
+    cfg = {**CONFIG, "acTestFilter": "--filter Category={tag}"} if with_filter else dict(CONFIG)
+    write(project / ".workflow/config.json", json.dumps(cfg, indent=2) + "\n")
+    module, verify = verifier(project)
+
+    def handler(args):
+        if args[:2] == ["dotnet", "msbuild"]:
+            return 0, json.dumps({"Properties": {"TreatWarningsAsErrors": ""}})
+        if args[:2] == ["dotnet", "test"]:
+            folder = project / args[args.index("--results-directory") + 1]
+            write(folder / "ac-results.trx", verify_trx(filtered_rows if "--filter" in args else F999_ROWS + F998_ROWS))
+    calls = fake_dotnet(module, project, monkeypatch, handler)
+    return project, verify, calls
+
+
+def test_verify_writes_the_second_feature(tmp_path):
+    project = make_project(tmp_path / "p")
+    _, verify = verifier(project)
+    assert project / AC / "Features/F998" in verify.temp_paths()
+    verify.write_temp_files()
+    assert "@F998\nFeature:" in (project / AC / "Features/F998/other.feature").read_text(encoding="utf-8")
+    verify.remove_temp_files()
+    assert not (project / AC / "Features/F998").exists()
+
+
+def test_verify_filtered_run_passes(tmp_path, monkeypatch, capsys):
+    project, verify, calls = filter_project(tmp_path, monkeypatch, F999_ROWS)
+    verify.run_all()
+    out = capsys.readouterr().out
+    assert "PASS [7] results: bound scenario passed, unbound pending, tags and step trace shown, F998 in the regression" in out
+    assert "PASS [8] acTestFilter selects only F999 (none of F998)" in out
+    assert any(c[:2] == ["dotnet", "test"] and c[-2:] == ["--filter", "Category=F999"] for c in calls)
+    assert "PASS [9] no leftovers" in out
+
+
+@pytest.mark.parametrize("rows,text", [(F999_ROWS + F998_ROWS, "acTestFilter selected other features"),
+                                       (F998_ROWS, "no result of the current feature F999")])
+def test_verify_filtered_run_fails(tmp_path, monkeypatch, capsys, rows, text):
+    _, verify, _ = filter_project(tmp_path, monkeypatch, rows)
+    assert verify.run_all() is False
+    out = capsys.readouterr().out
+    assert "FAIL [8] acTestFilter selects only F999 (none of F998)" in out and text in out
+
+
+def test_verify_filtered_run_skipped_without_the_key(tmp_path, monkeypatch, capsys):
+    _, verify, calls = filter_project(tmp_path, monkeypatch, F999_ROWS, with_filter=False)
+    verify.run_all()
+    out = capsys.readouterr().out
+    assert "SKIP [8] feature filter: no acTestFilter in the config (every analyze run is full)" in out
+    assert not any("--filter" in c for c in calls)
 
 
 @pytest.mark.parametrize("props,expected", [

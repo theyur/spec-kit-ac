@@ -1,12 +1,16 @@
 """Write the cleaned AC results the judge may read (docs/WORKFLOW.md §4).
 
-Usage: summarize_trx.py <ac-results.trx> <ac-results.md> [--current FNNN [--only-current]]
+Usage: summarize_trx.py <ac-results.trx> <ac-results.md> [--current FNNN [--only-current]] [--scope full|current]
 Tags come from the feature files, because the TRX doesn't carry them. A test's feature is taken from an F<digits>
 segment of its class name (the generated namespace follows the Features/FNNN/ folder); otherwise from its scenario
 name, marked ambiguous when two features have a scenario of that name. Stack frames outside the AC project are hidden.
 With --current, results are split into "Current feature" and "Regression" (all other features); --only-current
 reduces the regression section to one line of counts and the F00N/AC-NNN keys of the results that did not pass.
 Fails (exit 1) when the TRX holds no result, or none of the --current feature: no test ran is never a pass.
+--scope (step 18, default full) is the run's scope, written as a `Scope:` line with a `Date:` line under the title.
+`current` (needs --current) is a current-feature run through acTestFilter: the regression section says "not run",
+with no counts, and a result of any other feature fails the summary (the filter selected other features). When
+ac-scope.json (written by ac_scope.py plan) lies beside the TRX, --scope must equal its scope.
 
 The file is committed with the run records, so it holds no absolute local path (scrub_paths, on every written
 line). Pass 1 finds the project root by its own prefix (both separators; case ignored on Windows) and writes what
@@ -15,6 +19,8 @@ up to its last separator on the line (or its last matching quote, or ":line" in 
 spaces is hidden rather than cut. POSIX paths other than the root stay: they are more likely routes.
 """
 import argparse
+import datetime
+import json
 import os
 import re
 import sys
@@ -30,6 +36,10 @@ FRAME_FILE = re.compile(r" in (?P<file>.+?):line \d+\s*$")
 FEATURE_SEGMENT = re.compile(r"^F\d{3,}$", re.IGNORECASE)
 OUTCOMES = ("passed", "failed", "pending", "skipped")
 EXTERNAL = "[external path]"
+SCOPE_FILE = "ac-scope.json"
+SCOPE_LINES = {"current": "Scope: current feature {tag} only (regression not run)",
+               "full": "Scope: full (every feature)"}
+NOT_RUN = ("Not run: this was a current-feature run. Run `/speckit-ac-tests-analyze full` for the regression.")
 QUOTES = "'\""
 # A drive path (not after a letter or digit, so `http://` is none) or a UNC path: two backslashes, a server name, a
 # backslash and the first character of a share name (so regex text such as `\\d+\\.` is none).
@@ -258,6 +268,23 @@ def section(tests, heading_level):
     return lines, counts
 
 
+def today() -> str:
+    return datetime.date.today().isoformat()
+
+
+def check_recorded_scope(trx: Path, scope: str):
+    """--scope must equal the scope ac_scope.py plan recorded beside the TRX, if it recorded one."""
+    path = trx.parent / SCOPE_FILE
+    if not path.exists():
+        return
+    try:
+        recorded = json.loads(path.read_text(encoding="utf-8"))["scope"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise aclib.AcError(f"{path}: unreadable ({error})")
+    if recorded != scope:
+        raise aclib.AcError(f"{path} records scope {recorded}, not --scope {scope}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Write the cleaned AC results the judge may read.")
     parser.add_argument("trx")
@@ -265,7 +292,12 @@ def main():
     parser.add_argument("--current", help="the current feature's tag, e.g. F003")
     parser.add_argument("--only-current", action="store_true",
                         help="with --current: detail only the current feature; other features are counted and named")
+    parser.add_argument("--scope", choices=("full", "current"), default="full",
+                        help="the run's scope; current = only the --current feature's tests ran (acTestFilter)")
     args = parser.parse_args()
+    if args.scope == "current" and not args.current:
+        raise aclib.AcError("--scope current needs --current <tag>")
+    check_recorded_scope(Path(args.trx), args.scope)
     root = aclib.root(__file__)
     cfg = aclib.load_config(root)
     ac_dir = (root / cfg["acProjectDir"]).resolve()
@@ -274,26 +306,35 @@ def main():
     if not tests:
         raise aclib.AcError(f"{args.trx} holds no test results: no AC test ran")
 
-    lines = ["# AC results", ""]
+    current = args.current.upper() if args.current else ""
+    lines = ["# AC results", "", SCOPE_LINES[args.scope].format(tag=current), f"Date: {today()}", ""]
     if args.current:
-        current = args.current.upper()
         if not FEATURE_SEGMENT.match(current):
             raise aclib.AcError(f"--current must be a feature tag like F001: {args.current}")
         mine = [t for t in tests if t["feature"] == current]
         if not mine:
             raise aclib.AcError(f"{args.trx} holds no result of the current feature {current}: none of its AC tests ran")
         others = [t for t in tests if t["feature"] != current]
+        if args.scope == "current" and others:
+            # A current-feature run that is not one is never written (a wrong acTestFilter, or no F segment).
+            names = ", ".join(f"{t['feature'] or '(no feature)'} {t['name']}" for t in others[:5])
+            raise aclib.AcError(f"{args.trx}: a current-feature run of {current} holds {len(others)} result(s) of other "
+                                f"features ({names}): acTestFilter selected other features")
         body, counts = section(mine, 3)
         lines += [f"## Current feature ({current})", "", *body, ""]
         body, other_counts = section(others, 3)
-        if args.only_current:
+        if args.scope == "current":
+            body = [NOT_RUN]
+        elif args.only_current:
             # The judge looks only at the current feature; regressions are counted and named, never detailed.
             keys = ", ".join(t["key"] or t["name"] for t in others if t["outcome"] != "passed") or "none"
             body = [f"Not part of this analysis (--current): {len(others)} result(s) of other features "
                     f"({' · '.join(f'{k} {other_counts[k]}' for k in OUTCOMES)}); not passed: {keys}."]
         lines += ["## Regression (other features)", "", *body]
+        regression = ("not run" if args.scope == "current"
+                      else ", ".join(f"{k} {other_counts[k]}" for k in OUTCOMES))
         scopes = (f"current {current}: " + ", ".join(f"{k} {counts[k]}" for k in OUTCOMES)
-                  + "; regression: " + ", ".join(f"{k} {other_counts[k]}" for k in OUTCOMES))
+                  + "; regression: " + regression)
         counts = {k: counts[k] + other_counts[k] for k in OUTCOMES}
     else:
         if args.only_current:

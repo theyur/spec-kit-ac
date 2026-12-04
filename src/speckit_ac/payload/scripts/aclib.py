@@ -21,6 +21,13 @@ STRING_KEYS = ("python", "solution", "acProjectDir", "acProject", "refsDir", "ac
                "unitTestCommand", "acTestCommand")
 LIST_KEYS = ("specInputs", "acSurfaceProjects", "unitTestProjects")
 ENUM_KEYS = {"testFramework": ("xunit2", "xunit3", "nunit", "mstest")}
+# Optional key `critic` (step 17): the Agent tool's model aliases plus `inherit` (the main agent's model), and its
+# effort levels. Same values as the guard's copy.
+CRITIC_MODELS = ("fable", "opus", "sonnet", "haiku", "inherit")
+CRITIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_CRITIC = {"model": "fable", "effort": "high"}
+# Optional key `acTestFilter` (step 18): appended to acTestCommand, with {tag} filled in, for a current-feature run.
+TEST_FILTER_RULE = "key acTestFilter must be a non-empty string containing {tag}"
 TRANSLATOR, WRITER, JUDGE = "ac-feature-translator", "ac-test-writer", "ac-test-fail-judge"
 ROLES = (TRANSLATOR, WRITER, JUDGE)
 FEATURE_NAME = re.compile(r"^(\d{3,})-.+$")
@@ -147,6 +154,7 @@ def check_ac_project(cfg: dict, root_dir: Path | None, error=None):
 
 def validate_config(cfg, root_dir: Path | None = None) -> dict:
     """Check a config (schema 1, docs/CONFIG.md) and return it with its paths normalised; AcError if invalid.
+    The optional `critic` and `acTestFilter` keys are checked when present and never changed.
     With `root_dir`, spec inputs are also checked against the project's implementation folders."""
     if not isinstance(cfg, dict) or cfg.get("schemaVersion") != SCHEMA_VERSION:
         raise AcError(f"{CONFIG}: schemaVersion must be {SCHEMA_VERSION}")
@@ -159,6 +167,10 @@ def validate_config(cfg, root_dir: Path | None = None) -> dict:
     for key, allowed in ENUM_KEYS.items():
         if cfg.get(key) not in allowed:
             raise AcError(f"{CONFIG}: missing or invalid key {key} (one of {', '.join(allowed)})")
+    if "critic" in cfg and not critic_valid(cfg["critic"]):
+        raise AcError(f"{CONFIG}: {CRITIC_RULE}")
+    if "acTestFilter" in cfg and not test_filter_valid(cfg["acTestFilter"]):
+        raise AcError(f"{CONFIG}: {TEST_FILTER_RULE}")
     for key in PATH_KEYS:
         cfg[key] = _relative_clean(cfg[key], key)
     for key in PATH_LIST_KEYS:
@@ -183,6 +195,49 @@ def validate_config(cfg, root_dir: Path | None = None) -> dict:
             raise AcError(f"{CONFIG}: specInputs entry {value} overlaps the implementation folder {folder}; spec "
                           "inputs must describe the domain, never the code")
     return cfg
+
+
+CRITIC_RULE = ("key critic must be {\"model\": <" + "|".join(CRITIC_MODELS[:-1]) + ">, \"effort\": <"
+               + "|".join(CRITIC_EFFORTS) + ">} or {\"model\": \"inherit\"}")
+
+
+def test_filter_valid(value) -> bool:
+    """True for a non-empty string that contains the {tag} placeholder."""
+    return isinstance(value, str) and bool(value.strip()) and "{tag}" in value
+
+
+def ac_test_command(cfg: dict, analyze_dir: str, tag: str | None = None) -> str:
+    """acTestCommand with {acProject} and {analyzeDir} filled in; with a feature tag, plus acTestFilter for that tag
+    (a current-feature run). AcError when a tag is given but the config has no acTestFilter."""
+    command = cfg["acTestCommand"].replace("{acProject}", cfg["acProject"]).replace("{analyzeDir}", analyze_dir)
+    if tag is None:
+        return command
+    if "acTestFilter" not in cfg:
+        raise AcError(f"{CONFIG} has no acTestFilter: a current-feature run is not possible (every run is full)")
+    return f"{command} {cfg['acTestFilter'].replace('{tag}', tag)}"
+
+
+def critic_valid(value) -> bool:
+    """True for {"model": <named model>, "effort": <effort>} or exactly {"model": "inherit"} (case-sensitive)."""
+    if not isinstance(value, dict):
+        return False
+    model = value.get("model")
+    if not isinstance(model, str) or model not in CRITIC_MODELS:
+        return False
+    if model == "inherit":
+        return set(value) == {"model"}
+    effort = value.get("effort")
+    return set(value) == {"model", "effort"} and isinstance(effort, str) and effort in CRITIC_EFFORTS
+
+
+def critic_setting(cfg) -> dict:
+    """The effective critic setting of a config (or None): its `critic`, else Fable / high. AcError for an invalid
+    `critic`, so an unvalidated config never yields a raw ValueError or TypeError."""
+    if not cfg or "critic" not in cfg:
+        return dict(DEFAULT_CRITIC)
+    if not critic_valid(cfg["critic"]):
+        raise AcError(f"{CONFIG}: {CRITIC_RULE}")
+    return dict(cfg["critic"])
 
 
 def _overlaps(a: str, b: str) -> bool:
