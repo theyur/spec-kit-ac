@@ -1023,6 +1023,9 @@ def doctor(root: Path, host: Host | None = None) -> int:
             line("FAIL", f'config "python" is `{cfg["python"]}`, the guard runs with `{python}`')
         else:
             line("ok", f'{aclib.CONFIG} valid; "python" matches the guard command')
+        if "acTestFilter" not in cfg:
+            line("warn", f"no acTestFilter in {aclib.CONFIG}: every /speckit-ac-tests-analyze run is full; add it from "
+                 "spec-kit-ac's docs/CONFIG.md (outside Claude Code), then run /speckit-ac-init")
         expected = git_block_lines(cfg)  # the bundled payload: what `speckit-ac upgrade` would write
         for name in GIT_BLOCKS:
             try:

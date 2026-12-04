@@ -40,7 +40,8 @@ STEP_ORDER = {
     "tests-write": [("ac_feature.py", None), ("ac_lock.py", "verify"), ("ac_lock.py", "verify"),
                     ("export_refs.py", None), ("clear_generated.py", "steps")],
     "tests-analyze": [("ac_feature.py", None), ("ac_lock.py", "verify"), ("new_analyze.py", None),
-                      ("summarize_trx.py", None), ("extract_feedback.py", None)],
+                      ("ac_scope.py", "plan"), ("summarize_trx.py", None), ("ac_scope.py", "last-full"),
+                      ("extract_feedback.py", None), ("ac_scope.py", "last-full")],
 }
 # spec-kit 1.0.2 rewrites these when it renders a command into a skill (agents.py:195-270).
 REWRITTEN = [re.compile(r"(^|[\s`\"'(])(?:\./)?(agents|hooks|scripts|templates)/", re.MULTILINE),
@@ -251,11 +252,30 @@ def test_tests_analyze_rules():
     assert "**that exists**" in content  # only existing locks of other features are verified
     assert "only the number of errors and their codes" in content
     # Copilot on HT PR 16: every stop between new_analyze.py and the judge ends the run (build, no TRX, all passed)
-    steps = content.split(" 9. Start the judge", 1)[0].split(" 5. Run `new_analyze.py", 1)[1]
-    assert steps.count("`changed_files.py clear`") == 5  # the rule + the four stops
+    steps = content.split(" 10. Start the judge", 1)[0].split(" 5. Run `new_analyze.py", 1)[1]
+    assert steps.count("`changed_files.py clear`") == 6  # the rule + the five stops (step 18: ac_scope.py plan)
     for verdict in ("TRANSLATION_FAULT", "IMPLEMENTATION_FAULT", "TEST_FAULT", "SPEC_AMBIGUITY", "UNEXPRESSIBLE",
                     "SUPERSEDED", "INCONCLUSIVE"):
         assert f"`{verdict}`" in content
+
+
+def test_tests_analyze_scope():
+    """S18-R09/R17: the current feature by default, `full` for every feature, the scope from ac_scope.py."""
+    raw = text("tests-analyze")
+    content = flat(raw)
+    assert 'argument-hint: "[feature: NNN | FNNN | NNN-name] [full] [--current]"' in raw
+    assert "the current feature's acceptance tests (every feature's with full)" in raw
+    assert "- `full` — run every feature's tests (the regression)." in content
+    assert "It combines with `full`" in content
+    assert "`<full-arg>` is `--full` when the input contains `full`" in content
+    assert "`ac_scope.py plan <feature-arg> <full-arg> --analyze-dir <analyze>`" in content
+    assert "Run `<command>` from step 6 exactly as printed; never build it from `acTestCommand` yourself." in content
+    assert "`acTestCommand` from the config with" not in content
+    assert "--current <tag> --scope <scope>`" in content
+    assert content.count("`ac_scope.py last-full <feature-arg>`") == 2  # both reports
+    assert content.count('"regression: not run"') == 2
+    assert "a feature is not done on a current-feature run alone" in content
+    assert "Stop after step 9 (all passed) or step 12" in content
 
 
 def test_init_rules():
@@ -295,7 +315,24 @@ def test_critic_rules():
     content = flat(raw)
     source = Path.home() / ".claude/skills/speckit-critic/SKILL.md"
     assert "`spec`, `plan` (default), `tasks`, `ac` or `features`" in content
-    assert '`model: "fable"`' in content and '`effort: "high"`' in content
+    setting = flat(raw.split("\n## Critic setting\n", 1)[1].split("\n## ", 1)[0])  # S17-R05
+    assert ('key absent, or no config: `model: "fable"`, `effort: "high"` (the default)' in setting
+            and '`{"model": "<model>", "effort": "<effort>"}`: `model: "<model>"`, `effort: "<effort>"`' in setting
+            and '`{"model": "inherit"}`: pass neither `model` nor `effort`' in setting)
+    launch = flat(raw.split("1. **Launch the critic.**", 1)[1].split("2. **Read the report**", 1)[0])
+    assert '`model: "fable"`' not in launch and '`effort: "high"`' not in launch
+    assert ('`model` and `effort` from the critic setting (see "Critic setting"); for `inherit`, leave both out'
+            in launch)
+    assert ("(for example, the configured model is not available), stop and report the error and the critic setting; "
+            "never review in its place.") in launch
+    assert ("The critic is only ever the configured model (see \"Critic setting\"; default Fable at high effort), "
+            "launched as a sub-agent. Never review in its place") in content
+    assert "Fable model at high effort" not in content
+    meta, _ = frontmatter_and_body(raw)
+    assert "a Fable sub-agent" not in meta["description"] and "a critic sub-agent" in meta["description"]
+    finish = flat(raw.split("\n## Finish\n", 1)[1].split("\n## Critic prompt template", 1)[0])
+    assert "the critic setting used: model and effort, or \"the main agent's model\" for `inherit`" in finish
+    assert "Launch one critic pass as in step 1 of the loop" in content  # stage features: the same setting
     assert content.count("Do NOT read source code, unit tests, plan.md") == 2  # stages ac and features
     assert "## Stage features (report-only)" in content and "Do not revise anything" in content
     assert "if `sourcesLock` exists, stop" in content
@@ -467,9 +504,11 @@ def test_walk_tests_analyze(project):
     run(project, "ac_lock.py", "verify", "features", "--feature", "F001")
     assert (project / S1 / "ac/runs/run-001/writer-report.md").is_file()
     analyze = run(project, "new_analyze.py", "--feature", "F001").splitlines()[0]
+    scope = json.loads(run(project, "ac_scope.py", "plan", "--feature", "F001", "--analyze-dir", analyze))
+    assert scope["scope"] == "full"  # the shared config has no acTestFilter (a 0.1.4 config)
     write(project / analyze / "ac-results.trx", TRX)
     out = run(project, "summarize_trx.py", f"{analyze}/ac-results.trx", f"{analyze}/ac-results.md",
-              "--current", "F001")
+              "--current", "F001", "--scope", scope["scope"])
     assert "failed 1" in out
     # Rules step 1 (new_analyze.py) already ran: the judge starts at task_message.py.
     run(project, "task_message.py", "--feature", "F001")
@@ -479,6 +518,8 @@ def test_walk_tests_analyze(project):
     subagent_write(project, J, f"{analyze}/judge-report.md", JUDGE)
     run(project, "changed_files.py", "check", J)
     run(project, "extract_feedback.py", f"{analyze}/judge-report.md", f"{analyze}/writer-feedback.md")
+    assert run(project, "ac_scope.py", "last-full", "--feature", "F001").startswith(
+        "last full run of F001: run-001/analyze-1 (")
     assert "literal 11.34 USD" in (project / analyze / "writer-feedback.md").read_text(encoding="utf-8")
     # The next tests-write run gets the feedback line.
     run(project, "new_run.py", "write", "--feature", "F001")
@@ -535,3 +576,34 @@ def test_init_treats_internals_visible_to_as_information():
     assert ("list them in the summary as information. The export strips internal members from the API listing and "
             "fails if a friend is the AC assembly.") in body
     assert "`InternalsVisibleTo` never names the AC assembly (the acceptance tests use only the public API)." in body
+
+
+def test_init_asks_for_the_critic():
+    """S17-R04: setup asks for the critic once, shows it, passes it; verify shows it and asks nothing."""
+    raw = text("init")
+    setup = flat(raw.split("\n## Setup\n", 1)[1].split("\n## Verify\n", 1)[0])
+    verify = flat(raw.split("\n## Verify\n", 1)[1].split("\n## Smoke\n", 1)[0])
+    question = setup.split("- **Critic**: always ask; default **Fable / high**.", 1)[1].split("3. Show **one summary**")[0]
+    for option in ("Fable / high (default)", "another model and effort: ask the model (`fable`, `opus`, `sonnet` or "
+                   "`haiku`), then the effort (`low`, `medium`, `high`, `xhigh` or `max`)",
+                   "the main agent's model (`inherit`): the critic then reviews with the author's own model, so it is "
+                   "less independent"):
+        assert option in question
+    assert setup.index("**Extra spec inputs**") < setup.index("- **Critic**") < setup.index("3. Show **one summary**")
+    assert "critic (model / effort, or \"main agent's model\")" in setup
+    assert "--runner <runner> --critic-model <model> --critic-effort <effort>`" in setup
+    assert "leave out `--critic-effort` for `inherit`" in setup
+    assert '"Fable / high (default)" when the key is absent' in verify and "Critic" not in verify
+    assert "The config values (the critic setting included)" in flat(raw.split("\n## Report\n", 1)[1])
+
+
+def test_init_reports_the_feature_filter():
+    """S18-R05: the report and verify mode name acTestFilter; the setup summary does not (not known before the config)."""
+    raw = text("init")
+    setup = flat(raw.split("\n## Setup\n", 1)[1].split("\n## Verify\n", 1)[0])
+    verify = flat(raw.split("\n## Verify\n", 1)[1].split("\n## Smoke\n", 1)[0])
+    report = flat(raw.split("\n## Report\n", 1)[1])
+    assert "acTestFilter" not in setup.split("3. Show **one summary**", 1)[1].split("4. ", 1)[0]
+    assert 'the feature filter: `acTestFilter`, or "absent (every `/speckit-ac-tests-analyze` run is full)"' in verify
+    assert "The feature filter `acTestFilter` (or that it is absent and every `/speckit-ac-tests-analyze` run is full)" in report
+    assert "Check [8] proves it" in report

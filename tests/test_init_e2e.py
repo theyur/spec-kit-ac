@@ -55,6 +55,7 @@ def test_init_end_to_end(tmp_path, framework, runner, variant):
     lines = [line for line in verify.stdout.splitlines() if line[:4] in ("PASS", "FAIL", "SKIP")]
     assert lines and all(not line.startswith("FAIL") for line in lines), output
     assert "PASS [7] results: bound scenario passed" in output
+    assert "PASS [8] acTestFilter selects only F999 (none of F998)" in output  # S18-A04: the real filter per pair
     if variant == "twae":
         assert "PASS [5] root Directory.Build.props applies in ref mode" in output
 
@@ -95,6 +96,7 @@ def test_init_with_a_host_surface(tmp_path, kind, framework, runner):
     lines = [line for line in verify.stdout.splitlines() if line[:4] in ("PASS", "FAIL", "SKIP")]
     assert lines and all(not line.startswith("FAIL") for line in lines), output
     assert "PASS [7] results: bound scenario passed" in output
+    assert "PASS [8] acTestFilter selects only F999 (none of F998)" in output
 
     api = (project / cfg["refsDir"] / "api" / "App.Host.cs").read_text(encoding="utf-8")
     assert ("public static class Pricing" if kind == "worker" else "public static class Greeting") in api

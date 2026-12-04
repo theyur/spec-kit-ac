@@ -477,6 +477,15 @@ def test_analyze_superseded_fails_with_only_current(project, capsys):
     assert "without --current" in capsys.readouterr().out
 
 
+def test_analyze_superseded_fails_on_a_current_feature_run(project, capsys):
+    """S18 (review 1, MINOR-5): 002's SUPERSEDED check needs the regression, so a current-feature run fails it."""
+    text = results_md([("F002", "At 150.00", "AC-001", "passed")]).replace(
+        "# AC results\n\n", "# AC results\n\nScope: current feature F002 only (regression not run)\nDate: 2026-12-03\n\n")
+    analyze_project(project, "002", text, judge_md([]))
+    assert check(project, "analyze", "superseded-002", "002") == 1
+    assert "/speckit-ac-tests-analyze 002 full" in capsys.readouterr().out
+
+
 def test_analyze_fails_without_an_analyze_folder(project):
     write(project / F001 / "ac/runs/run-001/writer-report.md")
     assert check(project, "analyze", "pass", "001") == 1

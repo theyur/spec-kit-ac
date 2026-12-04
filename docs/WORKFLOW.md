@@ -90,7 +90,11 @@ marks the samples `binary`, so locks verify in every checkout.
 Critic reviews (`/speckit-ac-critic`) are optional at the marked points. Stage `ac` reviews
 `acceptance.md` before `sources` is locked (normal revise loop, max 3 passes). Stage `features` is
 **report-only**: nobody edits `.feature` files; findings go to the user, who approves, re-translates,
-or fixes `acceptance.md`.
+or fixes `acceptance.md`. The critic runs as a sub-agent on Fable at high effort unless the `critic` key
+of `.workflow/config.json` names another model and effort, or `inherit` for the main agent's model
+(`/speckit-ac-init` asks once; to change it, edit the file in an editor outside Claude Code, since a broken
+config blocks every tool call, then run `/speckit-ac-init` to verify). When that model
+is not available, the command stops; it never reviews in the critic's place.
 
 **Translation issues (step 3).** For each reported item the user chooses **skip** (no scenario; the
 item stays untested and is recorded by a script) or **fix**, or a **full stop**. A fix always goes
@@ -151,6 +155,7 @@ Paths: `<ac>` = the AC project folder (outside the solution file), `F00N` = the 
 | `runs/translate-NNN/translation-report.md` | read (guard blocks writes to `runs/`) | read/write (active run only) | no | no |
 | `runs/run-NNN/input-feedback.md` | read | no | read (active run) | no |
 | `runs/run-NNN/writer-report.md` | read | no | read/write (active run) | read (active run) |
+| `runs/run-NNN/analyze-K/ac-scope.json` (the run's scope and test command; written by `ac_scope.py`) | read | **no** | **no** | **no** |
 | `runs/run-NNN/analyze-K/ac-results.trx` (raw; local only, git-ignored) | read | **no** | **no** | **no** |
 | `runs/run-NNN/analyze-K/ac-results.md` (cleaned; no absolute local paths) | read | **no** | **no** | read (active analyze) |
 | `runs/run-NNN/analyze-K/judge-report.md` | read | no | no | write (active analyze, `Write` only) |
@@ -237,11 +242,21 @@ a matching marker is denied every call.
 - After an API change the writer may make **minimal compile fixes** in other features' step
   definitions, and must list each one in its report ("Cross-feature changes"). A fix that would need
   a new value or a different assertion becomes a pending step `API-CHANGED: <reason>` instead.
-- `/speckit-ac-tests-analyze` always runs **all features'** tests. Results are grouped "current
-  feature" vs "regression". `--current` narrows what the judge sees and judges to the current
-  feature: regressions are only counted and named by `F00N/AC-NNN` (a per-feature test filter would
-  need the runner and its filter syntax; not in v1.0). A failed build reports only error counts and
-  codes.
+- `/speckit-ac-tests-analyze` runs only the **current feature's** tests by default: the short loop
+  while its step definitions are being fixed (write → analyze → fix → analyze). `full` runs **every
+  feature's** tests, the regression. The current-feature run appends the config's `acTestFilter`
+  (written by init for the runner, with `{tag}` replaced by the feature tag) to `acTestCommand`.
+  `ac_scope.py plan` decides the scope and records it in the analyze folder (`ac-scope.json`). It switches
+  to `full` by itself when the config has no `acTestFilter`, and when a writer report since the last full run lists
+  cross-feature changes (the writer changed other features' code, so their tests must run). It warns,
+  without switching, in a current run when the feature's `spec.md` names another feature: a `SUPERSEDED` result shows up
+  only in a full run. `ac-results.md` records the scope (`Scope:`, `Date:`). In a current-feature run the
+  regression section says "not run", never zero counts, and a result of any other feature fails the
+  summary. Every report ends with the feature's last full run (`ac_scope.py last-full`) and a warning
+  when there has been none since the latest writer run: run `full` before a feature is done.
+  Results are grouped "current feature" vs "regression". `--current` narrows what the judge sees and
+  judges to the current feature: regressions are only counted and named by `F00N/AC-NNN`. A failed
+  build reports only error counts and codes.
 - Judge verdicts: `TRANSLATION_FAULT`, `TEST_FAULT`, `IMPLEMENTATION_FAULT`, `SPEC_AMBIGUITY`,
   `UNEXPRESSIBLE`, `INCONCLUSIVE`, and `SUPERSEDED` — for regression scenarios only: an earlier
   feature's AC conflicts with the current feature's `spec.md`. For that, the judge reads the failing
@@ -271,8 +286,28 @@ a matching marker is denied every call.
   folder together with `StepDefinitions` or `Support/` (`cd <ac> && cat Support/…`). The main agent
   could still reach step definitions with a Bash command that doesn't name them (a variable, a glob,
   a recursive `grep` over the test folder), or change a
-  `.feature` with Bash or an IDE edit tool. These stay soft rules in `CLAUDE.md`. A main-agent
-  `Grep` over the whole repo is blocked only if its `path` points into the AC folders. Bash can also
+  `.feature` with Bash or an IDE edit tool. These stay soft rules in `CLAUDE.md`.
+- For the main agent's tools, every **copy of the AC folder** counts: any folder whose name is the AC
+  folder's last segment (`<ac name>`, case ignored), in the project, in a worktree under
+  `.claude/worktrees/`, in a clone outside the project, or the main checkout seen from a worktree
+  session. The main agent is denied:
+  - a `Grep` or `Glob` whose search root is a copy or lies in its `StepDefinitions/` or `Support/`. The
+    search root is the `path` (resolved against the cwd), or the cwd when there is none, and also that
+    folder joined with the leading literal folders of the Glob `pattern` or the Grep `glob` (of each
+    part, when a `glob` lists several). So `tests` + `App.AcceptanceTests/**` is denied, and from the
+    repo root so is `Glob tests/<ac>/*.csproj` or `…/**/*.feature`;
+  - a `file_path`, `notebook_path` or another tool's `path` (resolved against the cwd) in a copy's
+    `StepDefinitions/` or `Support/`, or another tool's `path` that is a copy;
+  - a shell command that mentions `StepDefinitions` or `Support` while the cwd is a copy or lies inside
+    one;
+  - as before, any input string or command that contains `<ac name>/StepDefinitions` or
+    `<ac name>/Support` (a write tool: its path only, not its content; the launch of an AC subagent is
+    exempt, since its task message names those folders).
+
+  Still not blocked: a search rooted above the AC folder whose pattern has `*`, `?`, `[` or `{` in or
+  before the AC folder's segment (`Glob **/StepDefinitions/**` or `App.Acceptance*/StepDefinitions/**`
+  from the repo root), and a Bash command that doesn't name the folders (a variable, a glob, a
+  recursive `grep` from above). Bash can also
   write the files the guard denies to the main agent's tools (locks, `runs/`, `<refsDir>`, the
   active-run marker). A marker forged that way also carries the `taskMessage` the launch rule
   compares with, so it would let the main agent start an AC role with any prompt; the launch rule

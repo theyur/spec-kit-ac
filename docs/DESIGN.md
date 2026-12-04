@@ -86,8 +86,8 @@ After every step the agent reports and **stops**; it never starts the next step 
 | `speckit.ac.init` | `/speckit-ac-init` | Detect + ask, scaffold the AC project, write config, verify. Required once per project. |
 | `speckit.ac.translate` | `/speckit-ac-translate` | Two phases (draft, translate), each ends with a stop. |
 | `speckit.ac.tests-write` | `/speckit-ac-tests-write` | Per feature; passes the judge's feedback; `fresh` argument. |
-| `speckit.ac.tests-analyze` | `/speckit-ac-tests-analyze` | All features by default, `--current` to narrow. |
-| `speckit.ac.critic` | `/speckit-ac-critic` | Port of speckit-critic. Stages `spec`, `plan`, `tasks`, plus `ac` and `features`. |
+| `speckit.ac.tests-analyze` | `/speckit-ac-tests-analyze` | The current feature's tests by default, `full` for every feature's; `--current` narrows the judge. |
+| `speckit.ac.critic` | `/speckit-ac-critic` | Port of speckit-critic. Stages `spec`, `plan`, `tasks`, plus `ac` and `features`. Critic model and effort from the config, default Fable / high (§7). |
 
 Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` → translate and critic;
 `after_plan` / `after_tasks` → critic; `after_implement` → tests-write.
@@ -101,6 +101,11 @@ Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` →
 - `features`: compares each `.feature` scenario with its `acceptance.md` item before `features` is
   locked. **Report-only**: nobody may edit `.feature` files; findings go to the user (approve /
   re-translate / fix `acceptance.md`).
+- **Critic model** (step 17): the optional config key `critic` is `{"model", "effort"}` (Agent-tool
+  aliases and effort levels) or `{"model": "inherit"}` (the main agent's model; nothing passed). Absent,
+  or no config: Fable / high. `/speckit-ac-init` asks once in setup mode and always writes it; verify mode
+  shows it; it changes by hand. The critic command reads it from the config; a model that is not
+  available still stops the command, which never reviews in the critic's place.
 
 ## 8. Multi-feature model
 
@@ -125,8 +130,13 @@ Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` →
   plus all AC project folders; the judge sees every feature's `spec.md` and `acceptance.md`.
 - Writer may make **minimal compile fixes** in other features' step definitions after an API change,
   and must list each one in its report.
-- `tests-analyze` runs all features by default; results are grouped "current feature" vs
-  "regression". A failed build reports only error counts and codes (original rule).
+- `tests-analyze` runs only the current feature's tests by default, through the config's
+  `acTestFilter` (per runner, written by init); `full` runs every feature's. It switches to `full` when the
+  config has no filter or a writer report since the last full run lists cross-feature changes, and in a
+  current run warns when the spec names another feature. `ac-results.md` records the scope; a current-feature run says "regression not run"
+  and fails on any other feature's result. Every report names the feature's last full run and warns when
+  there was none since the latest writer run. Results are grouped "current feature" vs "regression". A
+  failed build reports only error counts and codes (original rule).
 - Judge verdicts: `TRANSLATION_FAULT`, `TEST_FAULT`, `IMPLEMENTATION_FAULT`, `SPEC_AMBIGUITY`,
   `UNEXPRESSIBLE`, `INCONCLUSIVE`, and new **`SUPERSEDED`** (an earlier feature's AC conflicts with a
   later feature's `spec.md`; the judge reads the failing scenario's feature spec plus the current
@@ -164,19 +174,18 @@ Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` →
      `speckit-ac-`, so the rule holds even when the patch was reverted. Users still run the skills by
      typing `/speckit-ac-…`.
 - Distributed as a Python CLI `speckit-ac` (mirrors `specify`) from GitHub, pinned to a release tag:
-  `uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.0` (no PyPI).
+  `uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.5` (no PyPI).
 - **Releases (step 9):** a `vX.Y.Z` tag on `master` triggers `.github/workflows/release.yml`, which
   checks that the tagged commit is on `master` and that the tag, `pyproject.toml` and `extension.yml`
   carry the same final `X.Y.Z` version, runs the
   tests, builds, and creates the GitHub Release with the wheel, the sdist and the `CHANGELOG.md`
   section as notes. A tag is never moved; a failed release is re-run or superseded by the next patch.
-  **Version rule:** after a release, the first change on `master` moves it to the next `.dev0`
-  version and opens an `## [Unreleased]` changelog section; the README pins the newest released
-  (dated) changelog version, never a dev version.
+  **Version rule:** the README pins the newest released (dated) changelog version, never a dev version.
+  This repository is frozen at 0.1.5 (step 16): no `.dev0` version or `## [Unreleased]` section follows.
 - **PR gates** (as in Habit Tracker): PRs against `master`; required checks `test (3.11)`,
   `test (3.14)` (pytest on `windows-latest`), `SonarCloud Code Analysis` (CI scanner with coverage,
   `SONAR_TOKEN`) and `CodeQL` (default setup); ruleset `master protect` blocks deletion and
-  non-fast-forward pushes. The user requests Copilot reviews and merges.
+  non-fast-forward pushes. The user merges. Frozen at 0.1.5 (step 16): no further PRs are planned.
   - `install`: prerequisite checks → `specify extension add --dev <bundled payload>` → deploy.
   - `uninstall`: undo deploy (keep user-modified files, warn) → `specify extension remove ac`.
   - `upgrade`: re-add with `--force` + redeploy. `doctor`: hashes, guard registration, Python command.
@@ -245,3 +254,7 @@ allows `SubagentHandback`, §9).
 | 2026-11-16 | Step 12 (user, GitHub issues #17–#19 for 0.1.4): the raw `ac-results.trx` is git-ignored (`/specs/*/ac/runs/**/*.trx` in the `.gitignore` block); it stays on disk for local debugging. `upgrade` refreshes the `.gitignore` / `.gitattributes` blocks from the config when one exists (amends §9), after a pre-check that stops before any change on a non-UTF-8 file or a broken block; `doctor` warns on an out-of-date block and advises `speckit-ac upgrade` for a missing one. `ac-results.md` holds no absolute local path: `summarize_trx.py` finds the project root by its own prefix (resolved root plus the cwd form; both separators; case ignored on Windows) and writes repo-relative POSIX paths, then replaces every other Windows drive or UNC path with `[external path]` up to its last separator (quote, or `:line` in a frame), preferring hiding to leaking; POSIX paths other than the root stay (routes); candidates are never resolved. The writer and the judge read and search only `<refsDir>/api/`; the DLLs are for the compiler. |
 | 2026-11-16 | Step 13 (user, GitHub issue #15 for 0.1.4): an AC surface project may use `InternalsVisibleTo`; init reports it as information, no longer as a blocker, and the source scan in `export_refs.py` is gone. The API listing keeps only members visible outside the assembly (`public`, `protected`, `protected internal`, modifier-less): `internal`, `private` and `private protected` members and accessors are stripped with their attributes and bodies, on every listing (this also fixes `internal virtual` / `abstract`, internal interface members and struct fields, which failed the export before); hidden accessors are removed from one-line accessor lists; structure is read on `code_only`; `[assembly: InternalsVisibleTo]` lines are removed. Backstops: `NON_PUBLIC` (unchanged) and a keyword check (`private`, or `internal` not after `protected `, anywhere in the code). Friend check from the listing: a friend whose name (before the comma, any case, key ignored) is the AC project's ref-mode `AssemblyName` fails the export; an unreadable friend line, or DLL bytes naming `InternalsVisibleToAttribute` with no friend line, fail too. Any failure after `<refsDir>` is recreated removes it. Known limit: internal member names stay in the DLLs (compiler only; CS0122 confirms a guessed name). The `private` stripping, the keyword check, the bytes backstop and the wider cleanup were added during the plan review (3 rounds). |
 | 2026-11-16 | Step 14 (user, GitHub issue #16 for 0.1.4): an `Exe` project may be the AC surface, chosen by hand, for a product that is one host project (WORKFLOW §0 keeps hosts out of scope otherwise). Libraries stay the only proposal (`acSurfaceProjects`); detection adds `hostProjects` (non-test, `OutputType` `Exe`, any case; `WinExe` not offered: desktop hosts need a `-windows` TFM, not verified). Init: with a library, ask as before and list the hosts as information; with only hosts, always ask; with neither, stop; only values from the two lists are accepted; the summary marks a host; the target framework is asked again when the chosen surface needs a higher one than proposed. The scaffold also copies an implicit `Microsoft.AspNetCore.App` (the Web SDK's; ref mode failed with CS0012 without it), explicit framework references as before. `export_refs.py` and the guard are unchanged: an `Exe` listing exports like a library's (probe, committed fixture). Plan review (Opus, 2 rounds) withdrew a TFM-fallback deviation in favour of the command rule. |
+| 2026-12-04 | Step 16 (user): development moved to a successor repository after 0.1.4. Its 0.1.5 product code and tests are brought back once (steps 17, 18 and 21, plus the tests of two test-only steps), released here as v0.1.5 from `master`, and this repository is frozen at 0.1.5: no `.dev0`, no further releases. The successor's mutation tooling and its branch and release flow do not come in. |
+| 2026-12-03 | Step 17 (user, for 0.1.5): the critic's model and effort are chosen at `/speckit-ac-init` and stored in the **optional** config key `critic` (schema stays 1, so existing configs stay valid and mean Fable / high). Forms: `{"model": <fable\|opus\|sonnet\|haiku>, "effort": <low\|medium\|high\|xhigh\|max>}` or `{"model": "inherit"}`; closed lists, checked by `aclib` and the guard alike. `/speckit-ac-critic` reads the key; its finish report names the critic. |
+| 2026-12-03 | Step 18 (user, for 0.1.5): `/speckit-ac-tests-analyze` runs only the current feature's tests by default and every feature's with `full`; this reverses the 2026-11-08 decision "always runs all features' tests". The filter is the **optional** config key `acTestFilter` (`{tag}` → `FNNN`), written by init per (framework, runner) and proved by init check [8]; without it every run is full. `ac_scope.py plan` decides the scope (full on request, without a filter, or after cross-feature changes; a warning when the spec names another feature) and records it in `ac-scope.json`; `summarize_trx.py --scope` writes `Scope:` / `Date:` and refuses a current run that holds another feature's results; `ac_scope.py last-full` names the last full run in every report. |
+| 2026-12-04 | Step 21 (user, for 0.1.5): for the main agent's tools every copy of the AC folder counts — any folder named like its last segment (case ignored), in the project, a worktree, a clone, or the main checkout seen from a worktree. A `Grep`/`Glob` is denied when its search root is a copy or lies in its `StepDefinitions/`/`Support/`; the root is the `path` (or the cwd) and also that joined with the leading literal folders of the `pattern`/`glob` (amendment A1); other paths are resolved against the cwd and checked against every copy; the shell cwd rule covers a cwd in any copy. The text rule stays as it is (amendment A2). A search rooted above the AC folder with a wildcard in or before its segment remains a documented limit (WORKFLOW §6). |

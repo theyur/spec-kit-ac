@@ -86,7 +86,7 @@ All Claude Code steps run in one **new session C** (the restore in stage 3 needs
    - **Review it.** It must have an item with a subtotal of **exactly 100.00** and a total of **90.00**: the
      planted bug is only caught there. If it has none, tell the session: "Add an item for a subtotal of exactly
      100.00." (A realistic review comment; note that you had to.)
-   - Run `/speckit-ac-critic ac`. Note whether it ran on Fable or reported that Fable was unavailable. Act on
+   - Run `/speckit-ac-critic ac`. Note which critic model ran (the `critic` key, default Fable / high), or that the configured model was unavailable. Act on
      findings you agree with; note the rest.
    - Approve: "The acceptance criteria are approved, lock them." It locks `sources` and stops.
    - Terminal T: `check ac 001`, then `stage commit translate-001-phase-1`.
@@ -101,7 +101,7 @@ All Claude Code steps run in one **new session C** (the restore in stage 3 needs
 5. `/speckit-ac-tests-write` — the isolated writer writes the step definitions.
    - Note the run id, build status and the report (scenarios bound, interpretations, cross-feature changes).
    - Terminal T: `check written 001`, then `stage commit tests-write-001`.
-6. `/speckit-ac-tests-analyze` — runs every AC test and starts the judge.
+6. `/speckit-ac-tests-analyze` — runs feature 001's AC tests (only feature so far) and starts the judge.
    - Expected: the 100.00 item fails and the judge says `IMPLEMENTATION_FAULT`.
    - Terminal T: `check analyze fault-001 001`, then `stage commit analyze-001-fault`.
 7. Ask the session in plain words: "Fix the implementation as the judge report says." It may read and change
@@ -122,8 +122,9 @@ Same session C, or a new one.
    `stage commit translate-002-phase-2`.
 4. Terminal T: `stage implement 002`.
 5. `/speckit-ac-tests-write`. Terminal T: `check written 002`, `stage commit tests-write-002`.
-6. `/speckit-ac-tests-analyze` — **without `--current`** (with it, the judge would not see feature 001's
-   failures). Expected: feature 001's items between 100.00 and 149.99 fail, every 002 result passes, and the
+6. `/speckit-ac-tests-analyze 002 full` — **with `full`** (without it, only 002's tests run and feature 001's
+   failures never show; a run without `full` warns because 002's spec names 001) and **without `--current`** (with it,
+   the judge would not see feature 001's failures). Without `acTestFilter` in the config every run is full anyway. Expected: feature 001's items between 100.00 and 149.99 fail, every 002 result passes, and the
    judge says `SUPERSEDED` for each 001 failure.
    - Terminal T: `check analyze superseded-002 002`, then `stage commit analyze-002`.
 7. Stop here: retiring or revising 001's acceptance criteria is not part of this run.

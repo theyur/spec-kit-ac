@@ -42,6 +42,11 @@ STRING_KEYS = ("python", "solution", "acProjectDir", "acProject", "refsDir", "ac
                "unitTestCommand", "acTestCommand")
 LIST_KEYS = ("specInputs", "acSurfaceProjects", "unitTestProjects")
 ENUM_KEYS = {"testFramework": ("xunit2", "xunit3", "nunit", "mstest")}
+# Optional key `critic` (step 17): not used by the guard, checked so the guard and aclib keep one rule set.
+CRITIC_MODELS = ("fable", "opus", "sonnet", "haiku", "inherit")
+CRITIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Optional key `acTestFilter` (step 18): not used by the guard either, checked for the same reason.
+TEST_FILTER_RULE = "key acTestFilter must be a non-empty string containing {tag}"
 FEATURE_DIR = re.compile(r"^specs/(\d{3,})-[^/\\]+$")
 TIMESTAMP_NAME = re.compile(r"^\d{8}-\d{6}-")
 RUN_ID = {TRANSLATOR: re.compile(r"^translate-\d{3,}$"), WRITER: re.compile(r"^run-\d{3,}$"),
@@ -137,6 +142,10 @@ def load_config(root):
     for key, allowed in ENUM_KEYS.items():
         if cfg.get(key) not in allowed:
             raise ValueError(f"{CONFIG}: missing or invalid key {key} (one of {', '.join(allowed)})")
+    if "critic" in cfg:
+        check_critic(cfg["critic"])
+    if "acTestFilter" in cfg:
+        check_test_filter(cfg["acTestFilter"])
     for key in ("solution", "acProjectDir", "acProject", "refsDir"):
         cfg[key] = relative_clean(cfg[key], key)
     for key in ("specInputs", "acSurfaceProjects", "unitTestProjects"):
@@ -161,6 +170,26 @@ def load_config(root):
             raise ValueError(f"{CONFIG}: specInputs entry {value} overlaps the implementation folder {folder}; spec "
                              "inputs must describe the domain, never the code")
     return cfg
+
+
+def check_critic(value):
+    """{"model": <named model>, "effort": <effort>} or exactly {"model": "inherit"}; ValueError otherwise."""
+    ok = False
+    if isinstance(value, dict) and isinstance(value.get("model"), str) and value["model"] in CRITIC_MODELS:
+        if value["model"] == "inherit":
+            ok = set(value) == {"model"}
+        else:
+            effort = value.get("effort")
+            ok = set(value) == {"model", "effort"} and isinstance(effort, str) and effort in CRITIC_EFFORTS
+    if not ok:
+        raise ValueError(f"{CONFIG}: key critic must be {{\"model\": <{'|'.join(CRITIC_MODELS[:-1])}>, "
+                         f"\"effort\": <{'|'.join(CRITIC_EFFORTS)}>}} or {{\"model\": \"inherit\"}}")
+
+
+def check_test_filter(value):
+    """A non-empty string that contains {tag}; ValueError otherwise."""
+    if not (isinstance(value, str) and value.strip() and "{tag}" in value):
+        raise ValueError(f"{CONFIG}: {TEST_FILTER_RULE}")
 
 
 def overlaps(a, b):
@@ -259,6 +288,8 @@ class Guard:
         # A shell command naming the AC folder and, anywhere else, an isolated folder (`cd <ac> && cat Support/x`).
         self.ac_name_text = re.compile(r"(?<![\w.-])" + re.escape(self.ac.split("/")[-1]) + r"(?![\w-]|\.\w)",
                                        re.IGNORECASE)
+        # A copy of the AC folder is any folder with its name: a clone, a worktree, the main checkout seen from one.
+        self.ac_name = self.ac.split("/")[-1].lower()
 
     # ---- paths -------------------------------------------------------------------------------------------------
 
@@ -292,6 +323,51 @@ class Guard:
 
     def path_field(self):
         return self.input.get("file_path") or self.input.get("notebook_path")
+
+    # ---- copies of the AC folder (main agent, G2) ---------------------------------------------------------------
+    # Each takes a norm() path and compares whole segments, so `MyApp.AcceptanceTests` is not `App.AcceptanceTests`.
+
+    def is_copy(self, full):
+        """`full` is a copy of the AC folder itself."""
+        return full.lower().split("/")[-1] == self.ac_name
+
+    def in_copy(self, full):
+        """`full` is a copy of the AC folder or lies inside one."""
+        return self.ac_name in full.lower().split("/")
+
+    def in_isolated(self, full):
+        """`full` lies in StepDefinitions/ or Support/ of a copy of the AC folder."""
+        parts = full.lower().split("/")
+        for i in range(len(parts) - 1):
+            if parts[i] == self.ac_name and parts[i + 1] in ("stepdefinitions", "support"):
+                return True
+        return False
+
+    def text_value(self, key):
+        """A Grep/Glob search input: None when missing or blank; any other non-string fails closed."""
+        value = self.input.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError(f"tool_input {key} is not a string")
+        return value if value.strip() else None
+
+    def search_roots(self):
+        """The folders a Grep/Glob reads: its `path` (or the cwd), and that joined with the leading literal folders
+        of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas."""
+        path = self.text_value("path")
+        base = os.path.join(self.cwd, path) if path is not None else self.cwd
+        roots = [norm(base)]
+        pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
+        if pattern is not None:
+            for item in [pattern] + re.split(r"[\s,]+", pattern):
+                literal = []
+                for segment in item.replace("\\", "/").split("/"):
+                    if any(c in segment for c in "*?[{"):
+                        break
+                    literal.append(segment)
+                roots.append(norm(os.path.join(base, *literal)))
+        return roots
 
     def strings(self, value):
         if isinstance(value, str):
@@ -359,11 +435,8 @@ class Guard:
             texts = [self.path_field() or ""]  # file content may legitimately mention the folders
         elif self.tool in SHELL_TOOLS:
             texts = [self.input.get("command") or ""]
-            # Inside the AC project folder, a bare `StepDefinitions/…` or `Support/…` is enough to reach them.
-            cwd = norm(self.cwd)
-            ac_dir = norm(os.path.join(self.root, self.ac))
-            if (cwd == ac_dir or cwd.startswith(ac_dir + "/")) and re.search(
-                    r"stepdefinitions|support", texts[0], re.IGNORECASE):
+            # Inside a copy of the AC project folder, a bare `StepDefinitions/…` or `Support/…` is enough to reach them.
+            if self.in_copy(norm(self.cwd)) and re.search(r"stepdefinitions|support", texts[0], re.IGNORECASE):
                 raise Deny(message)
             # The same reach from elsewhere: `cd <ac folder> && cat StepDefinitions/…` (Copilot on HT PR 16).
             command = path_text(texts[0])
@@ -377,14 +450,18 @@ class Guard:
         for text in texts:
             if isinstance(text, str) and self.isolated_text.search(path_text(text)):
                 raise Deny(message)
-        for key in ("file_path", "notebook_path", "path"):
+        # A search rooted at a copy of the AC folder, or in its isolated folders, reads the step definitions too.
+        searches = self.tool in ("Grep", "Glob")
+        if searches:
+            for root in self.search_roots():
+                if self.is_copy(root) or self.in_isolated(root):
+                    raise Deny(message)
+        # Paths of every other kind, inside the project or not (a clone, a worktree). Grep/Glob `path`: see above.
+        for key in ("file_path", "notebook_path") if searches else ("file_path", "notebook_path", "path"):
             value = self.input.get(key)
             if isinstance(value, str) and value.strip():
-                rel = self.project_rel(value)
-                if rel is None:
-                    continue  # outside the project: not this rule's concern
-                # A search rooted at the AC project folder itself would read StepDefinitions/ and Support/ too.
-                if any(self.under(rel, f) for f in self.isolated) or (key == "path" and rel == self.ac):
+                full = norm(os.path.join(self.cwd, value))
+                if self.in_isolated(full) or (key == "path" and self.is_copy(full)):
                     raise Deny(message)
 
     # ---- AC roles ---------------------------------------------------------------------------------------------

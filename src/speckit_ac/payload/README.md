@@ -33,7 +33,8 @@ from their own location (`.specify/extensions/ac/scripts/` → four levels up).
 | `scripts/check_features.py` | Structural check of a feature's `.feature` files (`@FNNN`, `@AC-`) | 2 (done) |
 | `scripts/clear_generated.py` | Deletes a feature's generated `.feature` files or step definitions | 2 (done) |
 | `scripts/record_skips.py` | Records AC ids the user skipped after a translation | 2 (done) |
-| `scripts/summarize_trx.py` | Cleaned AC results for the judge (feature column, current vs regression; `--only-current`) | 2, 4, 5 (done) |
+| `scripts/summarize_trx.py` | Cleaned AC results for the judge (feature column, current vs regression; `--only-current`; `--scope`) | 2, 4, 5, 18 (done) |
+| `scripts/ac_scope.py` | `plan`: scope and test command of a tests-analyze run (current feature or full), recorded in `ac-scope.json`; `last-full`: the feature's latest full run | 18 (done) |
 | `scripts/export_refs.py` | Reference assemblies + public API listings of the AC surface | 2, 5 (done; the .NET path runs in `init_verify.py`) |
 | `scripts/init_detect.py` | Detects environment, solution, projects, runner, central package management; proposals and blockers as JSON | 5 (done) |
 | `scripts/init_config.py` | Writes `.workflow/config.json`; `RECIPES`, the verified framework × runner table | 5 (done) |

@@ -3,8 +3,10 @@
 Usage: init_config.py --solution App.slnx --surface src/App.Core/App.Core.csproj [--surface …]
                       [--unit-tests tests/App.Tests/App.Tests.csproj …] --ac-project-dir tests/App.AcceptanceTests
                       [--refs-dir artifacts/refs] [--spec-input docs/domain …] --framework xunit3 --runner mtp
+                      [--critic-model fable|opus|sonnet|haiku|inherit] [--critic-effort low|medium|high|xhigh|max]
 The test commands come from RECIPES, one entry per (framework, runner) pair verified for real in step 5: packages,
-MSBuild properties and the TRX option that makes acTestCommand write {analyzeDir}/ac-results.trx. Other pairs are
+MSBuild properties, the TRX option that makes acTestCommand write {analyzeDir}/ac-results.trx, and the feature
+filter (acTestFilter, step 18) that selects one feature's tests by its tag. Other pairs are
 refused. init_scaffold.py takes the packages and properties from the same table. An existing config is never
 overwritten.
 """
@@ -21,29 +23,35 @@ import aclib  # noqa: E402
 PYTHON = "uv run --no-project python -I"  # v1.0 environment (DESIGN §2)
 RUNNERS = ("vstest", "mtp")
 VSTEST_TRX = '--logger "trx;LogFileName=ac-results.trx"'
+# Feature filters (acTestFilter): Reqnroll turns the feature tag into a test category. Verified 2026-12-03 per pair
+# with SDK 11.0.100 and Reqnroll 3.3.4 (step 18; tests/test_init_e2e.py check [8]).
+CATEGORY_FILTER = "--filter Category={tag}"
+TEST_CATEGORY_FILTER = "--filter TestCategory={tag}"
 MTP_TRX = "--report-trx --report-trx-filename ac-results.trx"
 ADAPTER = {"xunit2": "Reqnroll.xUnit", "xunit3": "Reqnroll.xunit.v3", "nunit": "Reqnroll.NUnit",
            "mstest": "Reqnroll.MSTest"}
 ASSERT_NAMESPACE = {"xunit2": "Xunit", "xunit3": "Xunit", "nunit": "NUnit.Framework",
                     "mstest": "Microsoft.VisualStudio.TestTools.UnitTesting"}
-# (framework, runner) -> test packages (besides the Reqnroll adapter), MSBuild properties, TRX option.
+# (framework, runner) -> test packages (besides the Reqnroll adapter), MSBuild properties, TRX option, feature filter.
 # Verified 2026-11-08 with SDK 10.0.403 and Reqnroll 3.3.4 (docs/steps/TRACKER.md, step 5).
 RECIPES = {
     ("xunit2", "vstest"): {"packages": ["xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"],
-                           "properties": {}, "trx": VSTEST_TRX},
+                           "properties": {}, "trx": VSTEST_TRX, "filter": CATEGORY_FILTER},
     # Plain xunit.v3 turns on Microsoft.Testing.Platform, which the .NET 10 SDK refuses under VSTest.
     ("xunit3", "vstest"): {"packages": ["xunit.v3.mtp-off", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"],
-                           "properties": {"OutputType": "Exe"}, "trx": VSTEST_TRX},
+                           "properties": {"OutputType": "Exe"}, "trx": VSTEST_TRX, "filter": CATEGORY_FILTER},
     ("xunit3", "mtp"): {"packages": ["xunit.v3"], "properties": {"OutputType": "Exe"},
-                        "trx": "--report-xunit-trx --report-xunit-trx-filename ac-results.trx"},
+                        "trx": "--report-xunit-trx --report-xunit-trx-filename ac-results.trx",
+                        "filter": "--filter-trait Category={tag}"},
     ("nunit", "vstest"): {"packages": ["NUnit", "NUnit3TestAdapter", "Microsoft.NET.Test.Sdk"],
-                          "properties": {}, "trx": VSTEST_TRX},
+                          "properties": {}, "trx": VSTEST_TRX, "filter": CATEGORY_FILTER},
     # The NUnit runner has no TRX report of its own.
     ("nunit", "mtp"): {"packages": ["NUnit", "NUnit3TestAdapter", "Microsoft.Testing.Extensions.TrxReport"],
-                       "properties": {"OutputType": "Exe", "EnableNUnitRunner": "true"}, "trx": MTP_TRX},
-    ("mstest", "vstest"): {"packages": ["MSTest"], "properties": {}, "trx": VSTEST_TRX},
+                       "properties": {"OutputType": "Exe", "EnableNUnitRunner": "true"}, "trx": MTP_TRX,
+                       "filter": CATEGORY_FILTER},
+    ("mstest", "vstest"): {"packages": ["MSTest"], "properties": {}, "trx": VSTEST_TRX, "filter": TEST_CATEGORY_FILTER},
     ("mstest", "mtp"): {"packages": ["MSTest"], "properties": {"OutputType": "Exe", "EnableMSTestRunner": "true"},
-                        "trx": MTP_TRX},
+                        "trx": MTP_TRX, "filter": TEST_CATEGORY_FILTER},
 }
 UNSUPPORTED = {
     ("xunit2", "mtp"): "xUnit v2 has no Microsoft.Testing.Platform runner; `dotnet test` refuses a VSTest project when "
@@ -88,8 +96,19 @@ def no_whitespace(value: str, key: str):
         raise aclib.AcError(f"{key} must not contain whitespace (it is part of commands split on spaces): {value}")
 
 
+def critic(model: str, effort) -> dict:
+    """The `critic` key: a named model with its effort (default aclib's), or {"model": "inherit"} without one."""
+    if model == "inherit":
+        if effort is not None:
+            raise aclib.AcError("--critic-effort is not allowed with --critic-model inherit (the critic then runs on "
+                                "the main agent's model and effort)")
+        return {"model": "inherit"}
+    return {"model": model, "effort": effort or aclib.DEFAULT_CRITIC["effort"]}
+
+
 def build(args, root: Path) -> dict:
     rec = recipe(args.framework, args.runner)
+    critic_key = critic(args.critic_model, args.critic_effort)
     ac_dir = aclib._relative_clean(args.ac_project_dir, "acProjectDir")
     refs = aclib._relative_clean(args.refs_dir, "refsDir")
     for value, key in [(ac_dir, "acProjectDir"), (refs, "refsDir")] + [(u, "unitTestProjects") for u in args.unit_tests]:
@@ -123,7 +142,9 @@ def build(args, root: Path) -> dict:
         "acRefBuildCommand": aclib.ac_ref_build_command(ac_project),
         "unitTestCommand": unit,
         "acTestCommand": ac_test,
+        "acTestFilter": rec["filter"],
         "testFramework": args.framework,
+        "critic": critic_key,
     }
     # With the root, as on every load: refsDir (deleted before each export) is also checked against src/ and every
     # project folder, so init never writes a config the scripts and the guard would then refuse.
@@ -140,6 +161,8 @@ def main():
     parser.add_argument("--spec-input", action="append", default=[])
     parser.add_argument("--framework", required=True, choices=aclib.ENUM_KEYS["testFramework"])
     parser.add_argument("--runner", required=True, choices=RUNNERS)
+    parser.add_argument("--critic-model", choices=aclib.CRITIC_MODELS, default=aclib.DEFAULT_CRITIC["model"])
+    parser.add_argument("--critic-effort", choices=aclib.CRITIC_EFFORTS, default=None)
     args = parser.parse_args()
     root = aclib.root(__file__)
     path = root / aclib.CONFIG

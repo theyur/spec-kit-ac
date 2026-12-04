@@ -1,6 +1,6 @@
 ---
-description: "AC step 6: run every feature's acceptance tests against the real implementation and, if any fail, have the isolated ac-test-fail-judge decide whether the implementation, the test, the translation or an outdated acceptance criterion is at fault. Started only by the user."
-argument-hint: "[feature: NNN | FNNN | NNN-name] [--current]"
+description: "AC step 6: run the current feature's acceptance tests (every feature's with full) against the real implementation and, if any fail, have the isolated ac-test-fail-judge decide whether the implementation, the test, the translation or an outdated acceptance criterion is at fault. Started only by the user."
+argument-hint: "[feature: NNN | FNNN | NNN-name] [full] [--current]"
 ---
 
 # /speckit-ac-tests-analyze
@@ -12,8 +12,14 @@ $ARGUMENTS
 ```
 
 The input may name one feature (`NNN`, `FNNN`, `NNN-name` or `specs/NNN-name`), the **current
-feature** whose tests were written last, and may contain `--current` (the judge then looks only at
-the current feature's results). Anything else: stop and ask the user.
+feature** whose tests were written last. It may also contain, in any order and each at most once:
+
+- `full` — run every feature's tests (the regression). Without it, only the current feature's tests
+  run, unless `ac_scope.py plan` switches to a full run (step 6);
+- `--current` — the judge looks only at the current feature's results. It combines with `full`;
+  without `full` it changes nothing, since only the current feature's results exist.
+
+Anything else: stop and ask the user.
 
 ## Rules
 
@@ -25,6 +31,7 @@ Follow the steps exactly. Stop at the first failure and report it.
 - `<feature-arg>` is `--feature <the feature from the input>`, or nothing when the input names no
   feature (the scripts then use spec-kit's current feature, `.specify/feature.json`). Pass it to every
   script that accepts `--feature`.
+- `<full-arg>` is `--full` when the input contains `full`, otherwise nothing.
 - If `.workflow/config.json` does not exist: stop and tell the user to run `/speckit-ac-init` first.
 - Lock checks. `ac_lock.py verify <group> <feature-arg>` exits with:
   - **0** — go on;
@@ -68,29 +75,37 @@ Follow the steps exactly. Stop at the first failure and report it.
 4. Check that the current feature's latest `run-NNN` folder (in `runsDir`; not `translate-NNN`) has
    `writer-report.md`. If not: stop and point to `/speckit-ac-tests-write`.
 5. Run `new_analyze.py <feature-arg>` and note the analyze folder (`<analyze>`). This is step 1 of
-   starting the judge; continue with step 2 there only in step 9. From here on, **every stop before
-   step 9 first runs `changed_files.py clear`**: it ends the run, so no judge can start later with this
+   starting the judge; continue with step 2 there only in step 10. From here on, **every stop before
+   step 10 first runs `changed_files.py clear`**: it ends the run, so no judge can start later with this
    run's task message.
-6. Build the AC project normally: `dotnet build <acProject> -nologo -v q` (`acProject` from the
+6. Run `ac_scope.py plan <feature-arg> <full-arg> --analyze-dir <analyze>`. It prints JSON with
+   `scope` (`current` or `full`), `reasons`, `warnings` and `command`, and records them in
+   `<analyze>/ac-scope.json`. It switches to `full` by itself when the config has no `acTestFilter` or
+   when a writer report since the feature's last full run lists cross-feature changes. If it fails: run `changed_files.py clear`,
+   then stop and report its message. Show the user the scope, its reasons and every warning; note
+   `<scope>` and `<command>`.
+7. Build the AC project normally: `dotnet build <acProject> -nologo -v q` (`acProject` from the
    config; no `AcRefMode`; the AC project is not in the solution, so build it by path). If it does not
    compile: the public API probably changed after the reference assemblies were exported. Run
    `changed_files.py clear`, report only the number of errors and their codes and point to
    `/speckit-ac-tests-write`. Stop.
-7. Run `acTestCommand` from the config with `{acProject}` and `{analyzeDir}` (= `<analyze>`) filled
-   in. It writes `<analyze>/ac-results.trx`. A non-zero exit code only means that tests failed; go on.
+8. Run `<command>` from step 6 exactly as printed; never build it from `acTestCommand` yourself. It
+   writes `<analyze>/ac-results.trx`. A non-zero exit code only means that tests failed; go on.
    If `<analyze>/ac-results.trx` does not exist: run `changed_files.py clear`, then stop and report.
-8. Run `summarize_trx.py <analyze>/ac-results.trx <analyze>/ac-results.md --current <tag>`, and add
-   `--only-current` when the input contains `--current`. Note the counts it prints.
-   If it fails because no test result exists (none at all, or none of the current feature): run
-   `changed_files.py clear`, then stop and report it. No test ran, which is never a pass.
-   If every result passed (pending counts as failed): run `changed_files.py clear`, report the totals
-   and the AC ids skipped at translation (`skipped.json` in the current feature's latest
-   `translate-NNN` folder, if any), then stop.
-9. Start the judge (Rules, steps 2–5; step 1 ran in step 5).
-10. Run `extract_feedback.py <analyze>/judge-report.md <analyze>/writer-feedback.md`.
-11. Report to the user:
-    - totals per scope (current feature / regression) from `ac-results.md`, and the AC ids skipped at
-      translation;
+9. Run `summarize_trx.py <analyze>/ac-results.trx <analyze>/ac-results.md --current <tag> --scope <scope>`,
+   and add `--only-current` when the input contains `--current`. Note the counts it prints.
+   If it fails (no test result at all, none of the current feature, a current-feature run that holds
+   other features' results, or a scope that differs from `ac-scope.json`): run `changed_files.py clear`,
+   then stop and report it. No test ran, or the run is not what it claims, which is never a pass.
+   If every result passed (pending counts as failed): run `changed_files.py clear`, run
+   `ac_scope.py last-full <feature-arg>`, report the scope, the totals (in a current-feature run:
+   "regression: not run"), the AC ids skipped at translation (`skipped.json` in the current feature's
+   latest `translate-NNN` folder, if any) and the `last-full` output with any WARNING line, then stop.
+10. Start the judge (Rules, steps 2–5; step 1 ran in step 5).
+11. Run `extract_feedback.py <analyze>/judge-report.md <analyze>/writer-feedback.md`.
+12. Run `ac_scope.py last-full <feature-arg>`. Report to the user:
+    - the scope and the totals per scope (current feature / regression) from `ac-results.md`; in a
+      current-feature run "regression: not run"; and the AC ids skipped at translation;
     - the judge's Summary table from `judge-report.md`;
     - next actions grouped by verdict:
       - `TRANSLATION_FAULT` — the feature file does not match the reviewed acceptance criteria: ask
@@ -108,9 +123,11 @@ Follow the steps exactly. Stop at the first failure and report it.
       - `SUPERSEDED` — an earlier feature's acceptance criteria conflict with the current feature's
         spec: revise or retire that feature's AC (unlock its `sources`, edit, lock, then
         `/speckit-ac-translate <its tag>` and `/speckit-ac-tests-write <its tag>`);
-      - `INCONCLUSIVE` — show the judge's reasoning.
+      - `INCONCLUSIVE` — show the judge's reasoning;
+    - the `last-full` output, with any WARNING line: a feature is not done on a current-feature run
+      alone.
 
 ## Report and stop
 
-Stop after step 8 (all passed) or step 11 (or at the first failure). The user decides what comes
+Stop after step 9 (all passed) or step 12 (or at the first failure). The user decides what comes
 next. Never start another command yourself.
