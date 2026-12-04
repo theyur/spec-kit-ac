@@ -1,6 +1,6 @@
 # Step 16 — Bring in 0.1.5 and release it; the last release here
 
-**Status:** implementing (release PR; 2026-12-04; amendments A1–A3 by the user after plan review 1, A4 after plan review 3) · **Tracker row:** 16 · **Source of truth:** `docs/DESIGN.md`
+**Status:** done (2026-12-04; released as [v0.1.5](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.5); amendments A1–A3 by the user after plan review 1, A4 after plan review 3) · **Tracker row:** 16 · **Source of truth:** `docs/DESIGN.md`
 
 ## Goal
 
