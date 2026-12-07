@@ -299,16 +299,19 @@ a matching marker is denied every call.
     glob (below) adds no root;
   - a `Grep` or `Glob` whose Glob `pattern` or a positive part of whose Grep `glob` picks the step
     definitions by name below any root: it has `StepDefinitions` or `Support` as a whole segment
-    anywhere, also after a wildcard or next to a brace list (`**/StepDefinitions/*.cs`, `*/Support/*.cs`,
-    `**/{StepDefinitions,x}/**`, `**/Support{/**,}`), or `<ac name>` as a whole segment not followed by
-    a literal folder or file (`**/<ac name>/**` is denied, `**/<ac name>/Features/**` is not). Case is
+    anywhere, also after a wildcard, in any brace expansion of the pattern (`**/StepDefinitions/*.cs`,
+    `*/Support/*.cs`, `**/{StepDefinitions,x}/**`, `**/Support{/**,}`, `**/{Step,Step}Definitions/**`),
+    or `<ac name>` as a whole segment not followed by a literal folder or file (`**/<ac name>/**` is
+    denied, `**/<ac name>/Features/**` is not). A brace list attached to another name never spells the
+    whole folder, so `**/foo{Support,x}/**` and `**/Support{Tickets,Cases}/**` are allowed. A `[...]`
+    class is one unit, as in Claude Code. A pattern that cannot be expanded (unbalanced braces, more
+    than 64 braces or alternatives) or is longer than 4096 characters is denied. Case is
     ignored and `./` folded; `\` is folded to `/`, which matches Windows only (on other systems Claude
     Code reads it as an escape). A Grep `glob` is split into parts as Claude Code does, and a part
     starting with `!` is skipped only in a **simple** glob: once `\` is folded, no `[`, `]`, `{` or `}`,
     and no whitespace but ASCII. In any other glob every part counts, its `!` dropped, so a part read one way
     by the guard and another by Claude Code cannot hide a positive glob. This rule also denies such a
-    pattern over another project's `Support/` folder, and a brace list attached to the name
-    (`**/Support{Tickets,Cases}/**`): give that folder as the `path` instead;
+    pattern over another project's `Support/` folder: give that folder as the `path` instead;
   - a `file_path`, `notebook_path` or another tool's `path` (resolved against the cwd) in a copy's
     `StepDefinitions/` or `Support/`, or another tool's `path` that is a copy;
   - a shell command that mentions `StepDefinitions` or `Support` while the cwd is a copy or lies inside
@@ -318,9 +321,8 @@ a matching marker is denied every call.
     exempt, since its task message names those folders).
 
   Still not blocked: a search rooted above the AC folder whose pattern has a wildcard in or attached
-  to the isolated folder's or the AC folder's own segment, or a brace piece inside the name (`Glob **/Step*/*.cs`,
-  `**/StepDefinitions*/*.cs`, `**/[S]upport/**`, `**/{Step,Step}Definitions/**`,
-  `tests/App.Acc*/**`), a pattern whose wildcard stands for the AC folder (`Glob tests/*/**/*.cs`), a
+  to the isolated folder's or the AC folder's own segment (`Glob **/Step*/*.cs`,
+  `**/StepDefinitions*/*.cs`, `**/[S]upport/**`, `tests/App.Acc*/**`), a pattern whose wildcard stands for the AC folder (`Glob tests/*/**/*.cs`), a
   plain repo-wide search (a `Grep` with no `path` and no `glob`, or `Glob **/*.cs`, reads or lists
   every file, step definitions included; blocking it would block every repo-wide search), and a Bash
   command that doesn't name the folders (a variable, a glob, a recursive `grep` from above). Bash can also

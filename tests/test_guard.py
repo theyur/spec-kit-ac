@@ -470,7 +470,27 @@ NEW_CASES = [
         ("Globs a negated-looking Support pattern", "Glob", {"pattern": "!**/Support/**"}, DENY),  # Glob is not split
         ("Globs **/<ac name>/**/*.feature from the root", "Glob", {"pattern": "**/App.AcceptanceTests/**/*.feature"},
          DENY),
-        ("Globs an attached brace list after Support", "Glob", {"pattern": "**/Support{Tickets,Cases}/*.cs"}, DENY),
+        ("Globs brace pieces that spell StepDefinitions", "Glob", {"pattern": "**/{Step,Step}Definitions/*.cs"}, DENY),
+        ("Globs Support in a nested brace list", "Glob", {"pattern": "**/{a,{b,Support}}/*.cs"}, DENY),
+        ("Greps an unbalanced brace before Support", "Grep", {"pattern": "x", "glob": "**/{Support/*.cs"}, DENY),
+        ("Globs a brace list of too many alternatives", "Glob",
+         {"pattern": "**/Support/{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"}, DENY),  # not expanded: denied
+        # a brace piece inside the name together with a class or too many alternatives (pass-3 critic, C4)
+        ("Globs brace pieces of StepDefinitions with a class", "Glob", {"pattern": "**/{Step,x}Definitions/*.[c]s"},
+         DENY),
+        ("Greps brace pieces of StepDefinitions with a class", "Grep",
+         {"pattern": "x", "glob": "**/{Step,x}Definitions/*.[c]s"}, DENY),
+        ("Globs brace pieces of Support with a class", "Glob", {"pattern": "**/{Sup,x}port/[A-Z]*.cs"}, DENY),
+        ("Globs brace pieces of the AC name with a class", "Glob",
+         {"pattern": "**/{App.Acceptance,x}Tests/**/*.[c]s"}, DENY),
+        ("Globs brace pieces of StepDefinitions with 128 alternatives", "Glob",
+         {"pattern": "**/{Step,x}Definitions/{a,b,c,d,e,f,g,h}{a,b,c,d,e,f,g,h}.cs"}, DENY),
+        ("Greps a brace in a class, then brace pieces of StepDefinitions", "Grep",
+         {"pattern": "x", "glob": "[{]x,**/{Step,x}Definitions/**"}, DENY),
+        ("Globs StepDefinitions followed by a separator class", "Glob", {"pattern": "**/StepDefinitions[/]*.cs"}, DENY),
+        ("Globs the AC name followed by a separator class", "Glob", {"pattern": "**/App.AcceptanceTests[/]**"}, DENY),
+        ("Globs a pattern over 4096 characters", "Glob", {"pattern": "src/" + "a" * 4100 + "/*.cs"}, DENY),
+        ("Greps a deeply nested brace list", "Grep", {"pattern": "x", "glob": "{" * 100 + "a" + "}" * 100}, DENY),
         # still allowed: negated parts, unrelated globs, near names
         ("Globs **/<ac name>/Features/** from the root", "Glob", {"pattern": "**/App.AcceptanceTests/Features/**"},
          ALLOW),
@@ -479,6 +499,15 @@ NEW_CASES = [
         ("Greps with a negated **/<ac name>/** glob", "Grep", {"pattern": "x", "glob": "*.cs !**/App.AcceptanceTests/**"},
          ALLOW),
         ("Globs **/MyApp.AcceptanceTests/**", "Glob", {"pattern": "**/MyApp.AcceptanceTests/**"}, ALLOW),
+        # a brace list attached to another name never spells the whole folder (Copilot on PR 29)
+        ("Globs a brace list attached after a name", "Glob", {"pattern": "**/foo{Support,Other}/*.cs"}, ALLOW),
+        ("Greps a brace list attached after a name", "Grep", {"pattern": "x", "glob": "**/foo{Support,Other}/*.cs"},
+         ALLOW),
+        ("Globs an attached brace list after Support", "Glob", {"pattern": "**/Support{Tickets,Cases}/*.cs"}, ALLOW),
+        ("Globs an attached brace list before Support", "Glob", {"pattern": "**/{Customer,Partner}Support/*.cs"},
+         ALLOW),
+        ("Globs a brace list attached after the AC name", "Glob", {"pattern": "**/App.AcceptanceTests{Old,New}/**"},
+         ALLOW),
         ("Greps with a negated AC folder glob in backslashes", "Grep",
          {"pattern": "x", "glob": "!tests\\App.AcceptanceTests\\**"}, ALLOW),  # simple once folded
         ("Greps with a negated AC folder glob", "Grep", {"pattern": "x", "glob": "!tests/App.AcceptanceTests/**"},
@@ -618,10 +647,23 @@ def test_simple_glob(guard_module, text, simple):
     assert guard_module.simple_glob(text) is simple
 
 
+def test_brace_expand(guard_module):
+    expand = guard_module.brace_expand
+    assert sorted(expand("a{b,c}d")) == ["abd", "acd"]
+    assert sorted(expand("{a,{b,c}}")) == ["a", "b", "c"]
+    assert sorted(expand("{,}x")) == ["x", "x"]
+    assert expand("plain") == ["plain"]
+    assert expand("a{b") is None and expand("a}b") is None
+    assert expand("{a,b}" * 7) is None  # 128 alternatives: over the limit
+    assert sorted(expand("a[{]{b,c}")) == ["a[{]b", "a[{]c"]  # a class is one unit
+    assert expand("a}{b}") is None and expand("{" * 65 + "}" * 65) is None
+    assert guard_module.split_outside_braces("[{]x,{a,b},c") == ["[{]x", "{a,b}", "c"]
+
+
 def test_glob_parts(guard_module):
     parts = guard_module.glob_parts
     assert parts("*.cs !**/bin/**,x", True) == [("*.cs", False), ("**/bin/**", True), ("x", False)]
-    assert parts("![{]x,**/S/*", True) == [("![{]x,**/S/*", False), ("[{]x", False), ("**/S/*", False)]
+    assert parts("![{]x,**/S/*", True) == [("[{]x,**/S/*", False), ("[{]x", False), ("**/S/*", False)]
     assert parts("!a b,c", False) == [("!a b,c", False)]
 
 

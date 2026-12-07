@@ -9,8 +9,8 @@ All notable changes to spec-kit-ac are recorded here. The format follows
 ### Fixed
 
 - The guard denies the main agent a `Glob` pattern or `Grep` glob that picks the step definitions by name below
-  any folder: one with a `StepDefinitions` or `Support` segment anywhere, also after a wildcard or next to a brace
-  list (`**/StepDefinitions/*.cs`, `*/Support/*.cs`, `**/{StepDefinitions,x}/**`, case ignored), or with the AC
+  any folder: one with a `StepDefinitions` or `Support` segment anywhere, also after a wildcard or in a brace
+  expansion (`**/StepDefinitions/*.cs`, `*/Support/*.cs`, `**/{StepDefinitions,x}/**`, case ignored), or with the AC
   folder's name followed by a wildcard (`**/App.AcceptanceTests/**`). Run from the repo root, such a search never
   named the AC folder, so it listed or read the hidden step definitions. A pattern like that over another
   project's `Support/` folder is now denied too: give that folder as the `path` instead.

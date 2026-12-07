@@ -201,15 +201,74 @@ def overlaps(a, b):
 BUILD_FOLDER = re.compile(r"^(bin|obj)([-_.].*)?$", re.IGNORECASE)
 # `StepDefinitions` as a word, or `Support/` as a path segment ("support" alone is ordinary prose).
 ISOLATED_SEGMENT = re.compile(r"(?<![\w.-])(?:stepdefinitions(?![\w.-])|support/)", re.IGNORECASE)
-# A whole segment of a Glob pattern or Grep glob (path_text folded): bounded by `/`, the ends, or a brace list's `{`,
-# `,`, `}` (`**/StepDefinitions{/,/}*.cs`). A wildcard or brace piece inside the name (`Step*`, `{Step,Step}…`) still
-# gets through (WORKFLOW §6).
+# A whole segment of a Glob pattern or Grep glob (path_text folded), in each brace expansion of it: bounded by `/` or
+# the ends, so `**/{StepDefinitions,x}/**`, `**/StepDefinitions{/,/}*.cs` and `**/{Step,x}Definitions/**` hit and
+# `**/foo{Support,x}/**` does not. A pattern that cannot be expanded (unbalanced braces, more than BRACE_LIMIT
+# alternatives or braces, longer than GLOB_LIMIT) is denied. A wildcard or class in or attached to the name
+# (`Step*`, `[S]upport`) still gets through (WORKFLOW §6).
 def glob_segment(name):
-    return re.compile(r"(?:^|(?<=[/{},]))" + name + r"(?=$|[/{},])", re.IGNORECASE)
+    return re.compile(r"(?:^|(?<=/))" + name + r"(?=$|/)", re.IGNORECASE)
 
 
 ISOLATED_GLOB_SEGMENT = glob_segment("(?:stepdefinitions|support)")
 ASCII_SPACE = " \t\n\r\f\v"
+GLOB_SPACE = r"[\s\N{ZERO WIDTH NO-BREAK SPACE}]+"  # JS `\s` (U+FEFF included) and Python's, for over-splitting
+GLOB_CLASS = re.compile(r"\[[!^]?\]?[^\]]*\]")  # one unit for Claude Code's brace tokenizer and for globset
+BRACE_LIMIT = 64
+GLOB_LIMIT = 4096
+
+
+def brace_marks(text):
+    """(index, char) of each `{`, `,` and `}` outside a `[...]` class."""
+    i = 0
+    while i < len(text):
+        found = GLOB_CLASS.match(text, i) if text[i] == "[" else None
+        if found:
+            i = found.end()
+            continue
+        if text[i] in "{,}":
+            yield i, text[i]
+        i += 1
+
+
+def brace_expand(text):
+    """Every alternative of `text` with its brace lists expanded (nested too, classes kept whole), or None when the
+    braces do not balance or there would be more than BRACE_LIMIT braces or alternatives."""
+    if text.count("{") > BRACE_LIMIT:
+        return None
+    done, todo = [], [text]
+    while todo:
+        item = todo.pop()
+        marks = list(brace_marks(item))
+        start = next((i for i, c in marks if c == "{"), None)
+        if start is None:
+            if any(c == "}" for _, c in marks):
+                return None
+            done.append(item)
+            continue
+        depth, pieces, last, end = 0, [], start + 1, None
+        for i, c in marks:
+            if i < start:
+                if c == "}":
+                    return None
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if not depth:
+                    pieces.append(item[last:i])
+                    end = i
+                    break
+            elif depth == 1:
+                pieces.append(item[last:i])
+                last = i + 1
+        if end is None:
+            return None
+        todo += [item[:start] + piece + item[end + 1:] for piece in pieces]
+        if len(done) + len(todo) > BRACE_LIMIT:
+            return None
+    return done
 
 
 def simple_glob(text):
@@ -220,16 +279,34 @@ def simple_glob(text):
                    for c in text)
 
 
+def split_outside_braces(text):
+    """`text` split on the commas outside `{...}` (a `[...]` class is one unit, as in Claude Code's tokenizer)."""
+    pieces, depth, last = [], 0, 0
+    for i, c in brace_marks(text):
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth = max(depth - 1, 0)
+        elif not depth:
+            pieces.append(text[last:i])
+            last = i + 1
+    return pieces + [text[last:]]
+
+
 def glob_parts(text, negation):
-    """The parts of a Grep glob / Glob pattern as (part, negated). With `negation` (Grep) and a simple glob, a part
-    starting with `!` is negated, exactly as Claude Code splits it. Any other glob is split on every whitespace (JS
-    and Python) and comma and each part counts as positive, its `!` dropped: odd inputs over-deny, never under-deny."""
+    """The parts of a Grep glob / Glob pattern as (part, negated). Claude Code's Glob takes one pattern. A Grep glob
+    is split on whitespace, then on commas: outside braces in a word with both `{` and `}`, else on every one. With a
+    simple glob a part starting with `!` is negated, exactly as Claude Code splits it. In any other glob every part,
+    and the whole text, counts as positive, its `!` dropped: odd inputs over-deny, never under-deny."""
     if not negation:
-        return [(text, False)]  # Claude Code's Glob takes one pattern: braces and slashes bound the segments
-    parts = [p for p in re.split(r"[\s\ufeff,]+", text) if p]
+        return [(text, False)]
+    words = [w for w in re.split(GLOB_SPACE, text) if w]
     if simple_glob(text):
-        return [(p[1:], True) if p.startswith("!") else (p, False) for p in parts]
-    return [(text, False)] + [(p.lstrip("!"), False) for p in parts]
+        return [(p[1:], True) if p.startswith("!") else (p, False) for w in words for p in w.split(",") if p]
+    parts = [text]
+    for word in words:
+        parts += split_outside_braces(word) if "{" in word and "}" in word else word.split(",")
+    return [(p.lstrip("!"), False) for p in parts if p.lstrip("!")]
 
 
 def path_text(text):
@@ -409,19 +486,27 @@ class Guard:
         """The Glob `pattern` or Grep `glob` picks the step definitions by name below any root, so the search root never
         names the AC folder (`**/StepDefinitions/**` from the repo root): a positive part has `StepDefinitions` or
         `Support` as a whole segment, or the AC folder's name as one not followed by a literal folder or file
-        (`**/<ac name>/**`; `**/<ac name>/Features/**` is fine). Parts: see glob_parts."""
+        (`**/<ac name>/**`; `**/<ac name>/Features/**` is fine), in some brace expansion of it. A pattern too long or
+        one that cannot be expanded counts as reaching them. Parts: see glob_parts; segments: see glob_segment."""
         pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
         if pattern is None:
             return False
+        if len(pattern) > GLOB_LIMIT:
+            return True
         ac_segment = glob_segment(re.escape(self.ac_name))
         for part, negated in glob_parts(path_text(pattern), self.tool == "Grep"):
             if negated:
                 continue
-            if ISOLATED_GLOB_SEGMENT.search(part):
+            alternatives = brace_expand(part)
+            if alternatives is None:
                 return True
-            for match in ac_segment.finditer(part):
-                if not re.match(r"/[^/*?\[\]{},]+(/|$)", part[match.end():]):
+            for alternative in alternatives:
+                alternative = re.sub(r"\[/+\]", "/", alternative)  # a class of separators only: `StepDefinitions[/]*`
+                if ISOLATED_GLOB_SEGMENT.search(alternative):
                     return True
+                for match in ac_segment.finditer(alternative):
+                    if not re.match(r"/[^/*?\[\]{},]+(/|$)", alternative[match.end():]):
+                        return True
         return False
 
     def strings(self, value):
