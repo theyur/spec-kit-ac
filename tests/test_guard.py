@@ -406,6 +406,92 @@ NEW_CASES = [
         ("Globs the AC folder's Features from the root", "Glob", {"pattern": "tests/App.AcceptanceTests/Features/**"},
          ALLOW),
     )
+] + [
+    # 0.1.6 (Copilot on HT PR 49): a Glob pattern or Grep glob that selects StepDefinitions/ or Support/ by name below
+    # a root that never names the AC folder (the repo root, a wildcard before the AC folder's segment).
+    (f"main {description}", MAIN, tool, tool_input, NONE, expected, *rest)
+    for description, tool, tool_input, expected, *rest in (
+        ("Globs **/StepDefinitions/*.cs from the root", "Glob", {"pattern": "**/StepDefinitions/*.cs"}, DENY),
+        ("Globs **/Support/*.cs from the root", "Glob", {"pattern": "**/Support/*.cs"}, DENY),
+        ("Globs **/StepDefinitions/** with a root path", "Glob", {"path": "{root}", "pattern": "**/StepDefinitions/**"},
+         DENY),
+        ("Globs */Support/*.cs from tests", "Glob", {"path": "{root}/tests", "pattern": "*/Support/*.cs"}, DENY),
+        ("Globs a wildcard AC name then StepDefinitions", "Glob",
+         {"pattern": "tests/App.Acceptance*/StepDefinitions/**"}, DENY),
+        ("Globs StepDefinitions in a brace list", "Glob", {"pattern": "**/{StepDefinitions,Features}/**"}, DENY),
+        ("Globs Support last in a brace list", "Glob", {"pattern": "**/{Features,Support}/*.cs"}, DENY),
+        ("Globs stepdefinitions in lower case", "Glob", {"pattern": "**/stepdefinitions/**"}, DENY),
+        ("Globs SUPPORT with backslashes", "Glob", {"pattern": "**\\SUPPORT\\*.cs"}, DENY),
+        ("Globs a bare **/StepDefinitions", "Glob", {"pattern": "**/StepDefinitions"}, DENY),
+        ("Globs StepDefinitions/** from the root", "Glob", {"pattern": "StepDefinitions/**"}, DENY),
+        ("Globs ./StepDefinitions after path_text folding", "Glob", {"pattern": "**/./StepDefinitions/*.cs"}, DENY),
+        ("Greps a **/StepDefinitions/*.cs glob from the root", "Grep",
+         {"pattern": "Given", "glob": "**/StepDefinitions/*.cs"}, DENY),
+        ("Greps a **/Support/** glob from the root", "Grep", {"pattern": "x", "glob": "**/Support/**"}, DENY),
+        ("Greps a Support glob as the second part", "Grep", {"pattern": "x", "glob": "*.md **/Support/*.cs"}, DENY),
+        ("Greps a StepDefinitions glob after a comma", "Grep", {"pattern": "x", "glob": "*.md,**/StepDefinitions/*"},
+         DENY),
+        ("Greps a negated glob then a StepDefinitions glob", "Grep",
+         {"pattern": "x", "glob": "!**/bin/** **/StepDefinitions/**"}, DENY),
+        ("Greps a StepDefinitions glob in a brace list", "Grep",
+         {"pattern": "x", "glob": "**/{StepDefinitions,x}/*.cs"}, DENY),
+        # a brace right after or before the name: the folder is complete, only the `/` is in the list
+        ("Globs StepDefinitions followed by a brace list", "Glob", {"pattern": "**/StepDefinitions{/,/}*.cs"}, DENY),
+        ("Globs StepDefinitions followed by one alternative", "Glob", {"pattern": "**/StepDefinitions{/**/*.cs}"},
+         DENY),
+        ("Greps a Support glob followed by a brace list", "Grep", {"pattern": "x", "glob": "**/Support{/**,/**}"},
+         DENY),
+        ("Globs an empty brace list before StepDefinitions", "Glob", {"pattern": "**/{,}StepDefinitions/*.cs"}, DENY),
+        # a glob Claude Code splits differently: a "negated" part hides a positive one, so `!` counts only in a simple glob
+        ("Greps an unclosed class then a StepDefinitions glob", "Grep",
+         {"pattern": "x", "glob": "![{]x,**/StepDefinitions/*.cs"}, DENY),
+        ("Greps a comma in a class before StepDefinitions", "Grep",
+         {"pattern": "x", "glob": "**/*[!,!]*/StepDefinitions/{*.cs}"}, DENY),
+        ("Greps an escaped brace then a StepDefinitions glob", "Grep",
+         {"pattern": "x", "glob": "!\\{x,**/StepDefinitions/{*.cs}"}, DENY),
+        ("Greps a U+FEFF-separated StepDefinitions glob", "Grep",
+         {"pattern": "x", "glob": "!x\ufeff**/StepDefinitions/*.cs"}, DENY),
+        ("Greps a U+FEFF-separated AC folder glob", "Grep",
+         {"pattern": "x", "glob": "!x\ufefftests/App.AcceptanceTests/**"}, DENY),  # step-21 rule, whole value kept
+        ("Greps a negated glob, then the AC folder in a brace list", "Grep",
+         {"pattern": "x", "glob": "!**/bin/**,tests/{App.AcceptanceTests,x}/**"}, DENY),
+        # every folder below the AC folder, found by a wildcard before its name
+        ("Globs **/<ac name>/** from the root", "Glob", {"pattern": "**/App.AcceptanceTests/**"}, DENY),
+        ("Globs **/<ac name>/**/*.cs from the root", "Glob", {"pattern": "**/App.AcceptanceTests/**/*.cs"}, DENY),
+        ("Greps a **/<ac name>/** glob from the root", "Grep", {"pattern": "x", "glob": "**/app.acceptancetests/**"},
+         DENY),
+        ("Globs **/<ac name> followed by a brace list", "Glob", {"pattern": "**/App.AcceptanceTests{/**,}"}, DENY),
+        # documented trade-offs: over-deny rather than under-deny
+        ("Greps a brace glob with a negated Support part", "Grep", {"pattern": "x", "glob": "*.{cs,fs} !**/Support/**"},
+         DENY),  # not a simple glob: every part counts
+        ("Globs a negated-looking Support pattern", "Glob", {"pattern": "!**/Support/**"}, DENY),  # Glob is not split
+        ("Globs **/<ac name>/**/*.feature from the root", "Glob", {"pattern": "**/App.AcceptanceTests/**/*.feature"},
+         DENY),
+        ("Globs an attached brace list after Support", "Glob", {"pattern": "**/Support{Tickets,Cases}/*.cs"}, DENY),
+        # still allowed: negated parts, unrelated globs, near names
+        ("Globs **/<ac name>/Features/** from the root", "Glob", {"pattern": "**/App.AcceptanceTests/Features/**"},
+         ALLOW),
+        ("Globs **/<ac name>/<csproj> from the root", "Glob",
+         {"pattern": "**/App.AcceptanceTests/App.AcceptanceTests.csproj"}, ALLOW),
+        ("Greps with a negated **/<ac name>/** glob", "Grep", {"pattern": "x", "glob": "*.cs !**/App.AcceptanceTests/**"},
+         ALLOW),
+        ("Globs **/MyApp.AcceptanceTests/**", "Glob", {"pattern": "**/MyApp.AcceptanceTests/**"}, ALLOW),
+        ("Greps with a negated AC folder glob in backslashes", "Grep",
+         {"pattern": "x", "glob": "!tests\\App.AcceptanceTests\\**"}, ALLOW),  # simple once folded
+        ("Greps with a negated AC folder glob", "Grep", {"pattern": "x", "glob": "!tests/App.AcceptanceTests/**"},
+         ALLOW),
+        ("Greps with a negated StepDefinitions glob", "Grep", {"pattern": "x", "glob": "!**/StepDefinitions/**"},
+         ALLOW),
+        ("Greps *.cs with a negated Support glob", "Grep", {"pattern": "x", "glob": "*.cs !**/Support/**"}, ALLOW),
+        ("Greps a *.cs glob from the root", "Grep", {"pattern": "Support", "glob": "*.cs"}, ALLOW),
+        ("Greps a src glob from the root", "Grep", {"pattern": "x", "glob": "src/**/*.cs"}, ALLOW),
+        ("Globs **/*Support*.cs", "Glob", {"pattern": "**/*Support*.cs"}, ALLOW),
+        ("Globs **/SupportTickets/*.cs", "Glob", {"pattern": "**/SupportTickets/*.cs"}, ALLOW),
+        ("Globs **/Customer.Support/*.cs", "Glob", {"pattern": "**/Customer.Support/*.cs"}, ALLOW),
+        ("Globs **/MyStepDefinitionsHelper.cs", "Glob", {"pattern": "**/MyStepDefinitionsHelper.cs"}, ALLOW),
+        ("Globs src/Support by its path", "Glob", {"path": "{root}/src/Support", "pattern": "*.cs"}, ALLOW),
+        ("Globs **/Features/*.feature from the root", "Glob", {"pattern": "**/Features/*.feature"}, ALLOW),
+    )
 ]
 
 # Step 12 (#17, S12-R10): the writer and the judge read and search only <refsDir>/api; the DLLs are for the compiler.
@@ -489,6 +575,12 @@ def test_guard_case(project, case):
 def test_case_descriptions_are_unique():
     names = [c[0] for c in CASES]
     assert len(names) == len(set(names))
+
+
+def test_pattern_rule_names_path_as_the_way_out(project):
+    """0.1.6: a Glob pattern that picks Support/ by name is denied with a hint to give another such folder as `path`."""
+    code, reason = run_case(project, MAIN, "Glob", {"pattern": "**/Support/*.cs"}, NONE)
+    assert code == DENY and "give it as `path`" in reason
 
 
 @pytest.mark.parametrize("text", ["{not json", "", "[]", '{"tool_name": "Read", "tool_input": "x"}'])

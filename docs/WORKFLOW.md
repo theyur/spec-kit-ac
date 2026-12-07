@@ -295,7 +295,20 @@ a matching marker is denied every call.
     search root is the `path` (resolved against the cwd), or the cwd when there is none, and also that
     folder joined with the leading literal folders of the Glob `pattern` or the Grep `glob` (of each
     part, when a `glob` lists several). So `tests` + `App.AcceptanceTests/**` is denied, and from the
-    repo root so is `Glob tests/<ac>/*.csproj` or `…/**/*.feature`;
+    repo root so is `Glob tests/<ac>/*.csproj` or `…/**/*.feature`. A negated part of a simple Grep
+    glob (below) adds no root;
+  - a `Grep` or `Glob` whose Glob `pattern` or a positive part of whose Grep `glob` picks the step
+    definitions by name below any root: it has `StepDefinitions` or `Support` as a whole segment
+    anywhere, also after a wildcard or next to a brace list (`**/StepDefinitions/*.cs`, `*/Support/*.cs`,
+    `**/{StepDefinitions,x}/**`, `**/Support{/**,}`), or `<ac name>` as a whole segment not followed by
+    a literal folder or file (`**/<ac name>/**` is denied, `**/<ac name>/Features/**` is not). Case is
+    ignored and `./` folded; `\` is folded to `/`, which matches Windows only (on other systems Claude
+    Code reads it as an escape). A Grep `glob` is split into parts as Claude Code does, and a part
+    starting with `!` is skipped only in a **simple** glob: once `\` is folded, no `[`, `]`, `{` or `}`,
+    and no whitespace but ASCII. In any other glob every part counts, its `!` dropped, so a part read one way
+    by the guard and another by Claude Code cannot hide a positive glob. This rule also denies such a
+    pattern over another project's `Support/` folder, and a brace list attached to the name
+    (`**/Support{Tickets,Cases}/**`): give that folder as the `path` instead;
   - a `file_path`, `notebook_path` or another tool's `path` (resolved against the cwd) in a copy's
     `StepDefinitions/` or `Support/`, or another tool's `path` that is a copy;
   - a shell command that mentions `StepDefinitions` or `Support` while the cwd is a copy or lies inside
@@ -304,10 +317,13 @@ a matching marker is denied every call.
     `<ac name>/Support` (a write tool: its path only, not its content; the launch of an AC subagent is
     exempt, since its task message names those folders).
 
-  Still not blocked: a search rooted above the AC folder whose pattern has `*`, `?`, `[` or `{` in or
-  before the AC folder's segment (`Glob **/StepDefinitions/**` or `App.Acceptance*/StepDefinitions/**`
-  from the repo root), and a Bash command that doesn't name the folders (a variable, a glob, a
-  recursive `grep` from above). Bash can also
+  Still not blocked: a search rooted above the AC folder whose pattern has a wildcard in or attached
+  to the isolated folder's or the AC folder's own segment, or a brace piece inside the name (`Glob **/Step*/*.cs`,
+  `**/StepDefinitions*/*.cs`, `**/[S]upport/**`, `**/{Step,Step}Definitions/**`,
+  `tests/App.Acc*/**`), a pattern whose wildcard stands for the AC folder (`Glob tests/*/**/*.cs`), a
+  plain repo-wide search (a `Grep` with no `path` and no `glob`, or `Glob **/*.cs`, reads or lists
+  every file, step definitions included; blocking it would block every repo-wide search), and a Bash
+  command that doesn't name the folders (a variable, a glob, a recursive `grep` from above). Bash can also
   write the files the guard denies to the main agent's tools (locks, `runs/`, `<refsDir>`, the
   active-run marker). A marker forged that way also carries the `taskMessage` the launch rule
   compares with, so it would let the main agent start an AC role with any prompt; the launch rule

@@ -201,6 +201,30 @@ def overlaps(a, b):
 BUILD_FOLDER = re.compile(r"^(bin|obj)([-_.].*)?$", re.IGNORECASE)
 # `StepDefinitions` as a word, or `Support/` as a path segment ("support" alone is ordinary prose).
 ISOLATED_SEGMENT = re.compile(r"(?<![\w.-])(?:stepdefinitions(?![\w.-])|support/)", re.IGNORECASE)
+# A whole segment of a Glob pattern or Grep glob (path_text folded): bounded by `/`, the ends, or a brace list's `{`,
+# `,`, `}` (`**/StepDefinitions{/,/}*.cs`). A wildcard or brace piece inside the name (`Step*`, `{Step,Step}…`) still
+# gets through (WORKFLOW §6).
+def glob_segment(name):
+    return re.compile(r"(?:^|(?<=[/{},]))" + name + r"(?=$|[/{},])", re.IGNORECASE)
+
+
+ISOLATED_GLOB_SEGMENT = glob_segment("(?:stepdefinitions|support)")
+GLOB_SPECIAL = set("*?[]{}")
+# Claude Code splits a Grep glob on JS `\s` (U+FEFF included) and on commas, outside braces only when a part has
+# both `{` and `}`, with `[…]` and escapes as atoms. Only a glob where every reading agrees may skip a negated part.
+SIMPLE_GLOB = re.compile(r"[^\[\]{}\\\s\ufeff]*(?:[ \t\n\r\f\v]+[^\[\]{}\\\s\ufeff]*)*")
+
+
+def glob_parts(text, negation):
+    """The parts of a Grep glob / Glob pattern as (part, negated). With `negation` (Grep) and a simple glob, a part
+    starting with `!` is negated, exactly as Claude Code splits it. Any other glob is split on every whitespace (JS
+    and Python) and comma and each part counts as positive, its `!` dropped: odd inputs over-deny, never under-deny."""
+    if not negation:
+        return [(text, False)]  # Claude Code's Glob takes one pattern: braces and slashes bound the segments
+    parts = [p for p in re.split(r"[\s\ufeff,]+", text) if p]
+    if SIMPLE_GLOB.fullmatch(text):
+        return [(p[1:], True) if p.startswith("!") else (p, False) for p in parts]
+    return [(text, False)] + [(p.lstrip("!"), False) for p in parts]
 
 
 def path_text(text):
@@ -354,13 +378,20 @@ class Guard:
 
     def search_roots(self):
         """The folders a Grep/Glob reads: its `path` (or the cwd), and that joined with the leading literal folders
-        of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas."""
+        of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas.
+        A negated part of a simple Grep glob (see glob_parts) is skipped; in any other glob its `!` is dropped."""
         path = self.text_value("path")
         base = os.path.join(self.cwd, path) if path is not None else self.cwd
         roots = [norm(base)]
         pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
         if pattern is not None:
-            for item in [pattern] + re.split(r"[\s,]+", pattern):
+            grep = self.tool == "Grep"
+            simple = grep and SIMPLE_GLOB.fullmatch(path_text(pattern)) is not None
+            for item in [pattern] + re.split(r"[\s\ufeff,]+", pattern):
+                if simple and item.startswith("!"):
+                    continue  # a negated part excludes files: it adds no folder to search
+                if grep:
+                    item = item.lstrip("!")
                 literal = []
                 for segment in item.replace("\\", "/").split("/"):
                     if any(c in segment for c in "*?[{"):
@@ -368,6 +399,25 @@ class Guard:
                     literal.append(segment)
                 roots.append(norm(os.path.join(base, *literal)))
         return roots
+
+    def pattern_reaches_isolated(self):
+        """The Glob `pattern` or Grep `glob` picks the step definitions by name below any root, so the search root never
+        names the AC folder (`**/StepDefinitions/**` from the repo root): a positive part has `StepDefinitions` or
+        `Support` as a whole segment, or the AC folder's name as one not followed by a literal folder or file
+        (`**/<ac name>/**`; `**/<ac name>/Features/**` is fine). Parts: see glob_parts."""
+        pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
+        if pattern is None:
+            return False
+        ac_segment = glob_segment(re.escape(self.ac_name))
+        for part, negated in glob_parts(path_text(pattern), self.tool == "Grep"):
+            if negated:
+                continue
+            if ISOLATED_GLOB_SEGMENT.search(part):
+                return True
+            for match in ac_segment.finditer(part):
+                if not re.match(r"/[^/*?\[\]{},]+(/|$)", part[match.end():]):
+                    return True
+        return False
 
     def strings(self, value):
         if isinstance(value, str):
@@ -453,6 +503,11 @@ class Guard:
         # A search rooted at a copy of the AC folder, or in its isolated folders, reads the step definitions too.
         searches = self.tool in ("Grep", "Glob")
         if searches:
+            # A pattern that picks those folders by name anywhere below the search root (Copilot on HT PR 49).
+            if self.pattern_reaches_isolated():
+                raise Deny(message + " A Glob pattern or Grep glob must not select a StepDefinitions or Support "
+                                     "folder, or every folder below the AC folder; to search another such folder, "
+                                     "give it as `path`.")
             for root in self.search_roots():
                 if self.is_copy(root) or self.in_isolated(root):
                     raise Deny(message)
