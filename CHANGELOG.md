@@ -4,6 +4,21 @@ All notable changes to spec-kit-ac are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/). 0.1.5 is the last release in this repository.
 
+## [Unreleased]
+
+### Fixed
+
+- The guard denies the main agent a `Glob` pattern or `Grep` glob that picks the step definitions by name below
+  any folder: one with a `StepDefinitions` or `Support` segment anywhere, also after a wildcard or in a brace
+  expansion (`**/StepDefinitions/*.cs`, `*/Support/*.cs`, `**/{StepDefinitions,x}/**`, case ignored), or with the AC
+  folder's name followed by a wildcard (`**/App.AcceptanceTests/**`). Run from the repo root, such a search never
+  named the AC folder, so it listed or read the hidden step definitions. A pattern like that over another
+  project's `Support/` folder is now denied too: give that folder as the `path` instead.
+- A negated part of a `Grep` glob (`!tests/App.AcceptanceTests/**`) no longer counts as a search root, so
+  excluding the AC folder from a search is allowed. This holds only for a simple glob (no `[`, `]`, `{`, `}` or
+  non-ASCII whitespace); in any other glob each part counts as positive, so a glob that Claude Code splits
+  differently cannot hide a positive part behind a `!`.
+
 ## [0.1.5] - 2026-12-04
 
 ### Added
