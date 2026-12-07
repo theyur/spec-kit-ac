@@ -209,10 +209,15 @@ def glob_segment(name):
 
 
 ISOLATED_GLOB_SEGMENT = glob_segment("(?:stepdefinitions|support)")
-GLOB_SPECIAL = set("*?[]{}")
-# Claude Code splits a Grep glob on JS `\s` (U+FEFF included) and on commas, outside braces only when a part has
-# both `{` and `}`, with `[…]` and escapes as atoms. Only a glob where every reading agrees may skip a negated part.
-SIMPLE_GLOB = re.compile(r"[^\[\]{}\\\s\ufeff]*(?:[ \t\n\r\f\v]+[^\[\]{}\\\s\ufeff]*)*")
+ASCII_SPACE = " \t\n\r\f\v"
+
+
+def simple_glob(text):
+    """Claude Code splits a Grep glob on JS whitespace (U+FEFF included) and on commas, outside braces only when a
+    part has both `{` and `}`, with `[...]` and escapes as atoms. A glob with no `[`, `]`, `{`, `}` or backslash and
+    only ASCII whitespace is split alike by every reading: only there may a negated part be skipped."""
+    return not any(c in "[]{}\\" or c == "\N{ZERO WIDTH NO-BREAK SPACE}" or (c.isspace() and c not in ASCII_SPACE)
+                   for c in text)
 
 
 def glob_parts(text, negation):
@@ -222,7 +227,7 @@ def glob_parts(text, negation):
     if not negation:
         return [(text, False)]  # Claude Code's Glob takes one pattern: braces and slashes bound the segments
     parts = [p for p in re.split(r"[\s\ufeff,]+", text) if p]
-    if SIMPLE_GLOB.fullmatch(text):
+    if simple_glob(text):
         return [(p[1:], True) if p.startswith("!") else (p, False) for p in parts]
     return [(text, False)] + [(p.lstrip("!"), False) for p in parts]
 
@@ -386,7 +391,7 @@ class Guard:
         pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
         if pattern is not None:
             grep = self.tool == "Grep"
-            simple = grep and SIMPLE_GLOB.fullmatch(path_text(pattern)) is not None
+            simple = grep and simple_glob(path_text(pattern))
             for item in [pattern] + re.split(r"[\s\ufeff,]+", pattern):
                 if simple and item.startswith("!"):
                     continue  # a negated part excludes files: it adds no folder to search

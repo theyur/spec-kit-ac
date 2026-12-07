@@ -6,9 +6,11 @@ active-run marker, the new main-agent denials and the `Skill` rule. Each case se
 the project and in its worktree, then runs the guard.
 """
 
+import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from acproject import (AC, BUILD, CONFIG, CRITIC_INVALID, CRITIC_VALID, FEATURE_
 
 T, W, J, MAIN = "ac-feature-translator", "ac-test-writer", "ac-test-fail-judge", None
 ALLOW, DENY = 0, 2
+PAYLOAD_GUARD = Path(__file__).resolve().parents[1] / "src/speckit_ac/payload/hooks/guard.py"
 GUARD_ERROR = "AC guard error"  # how the guard's top level reports a crash (fail closed, exit 2)
 NONE, SOURCES, FEATURES, BOTH = (), ("sources",), ("features",), ("sources", "features")
 WT, BARE = ".claude/worktrees/wt", ".claude/worktrees/bare"  # a worktree with a config, and a folder without one
@@ -548,6 +551,11 @@ def run_case(project, agent_type, tool, tool_input, locked, cwd=None, marker=DEF
             marker_file.unlink(missing_ok=True)
         else:
             write(marker_file, value if isinstance(value, str) else json.dumps(value))
+    return run_guard(project, case_payload(project, agent_type, tool, tool_input, cwd))
+
+
+def case_payload(project, agent_type, tool, tool_input, cwd=None):
+    """The hook payload of a case: `{root}` and `{outside}` filled in, the cwd resolved."""
     outside = Path(tempfile.gettempdir()).resolve().parent
     text = json.dumps(tool_input).replace("{root}", str(project).replace("\\", "\\\\"))
     text = text.replace("{outside}", str(outside).replace("\\", "\\\\"))
@@ -555,7 +563,7 @@ def run_case(project, agent_type, tool, tool_input, locked, cwd=None, marker=DEF
                "cwd": str(outside) if cwd == "OUTSIDE" else str(project / cwd) if cwd else str(project)}
     if agent_type:
         payload["agent_type"] = agent_type
-    return run_guard(project, payload)
+    return payload
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
@@ -570,6 +578,51 @@ def test_guard_case(project, case):
         assert not reason.startswith(GUARD_ERROR), f"{description}: denied by a crash, not by a rule: {reason}"
     else:
         assert reason == "", "an allow must print nothing"
+
+
+SEARCH_CASES = [c for c in CASES if c[1] == MAIN and c[2] in ("Grep", "Glob")]
+
+
+@pytest.fixture(scope="module")
+def guard_module():
+    """The payload's guard.py imported in-process (the cases above run it as a subprocess, which coverage misses)."""
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the payload
+    try:
+        spec = importlib.util.spec_from_file_location("guard_in_process", PAYLOAD_GUARD)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+@pytest.mark.parametrize("case", SEARCH_CASES, ids=[c[0] for c in SEARCH_CASES])
+def test_main_search_case_in_process(project, guard_module, monkeypatch, case):
+    """The main agent's Grep/Glob cases give the same decision in-process as through the installed hook."""
+    description, agent_type, tool, tool_input, locked, expected, *rest = case
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    try:
+        guard_module.Guard(case_payload(project, agent_type, tool, tool_input, rest[0] if rest else None)).main()
+        code = ALLOW
+    except guard_module.Deny:
+        code = DENY
+    assert code == expected, description
+
+
+@pytest.mark.parametrize("text, simple", [
+    ("*.cs !**/bin/**", True), ("a,b\tc", True), ("*.{cs,fs}", False), ("[!x]*", False), ("a\\b", False),
+    ("a\N{ZERO WIDTH NO-BREAK SPACE}b", False), ("a\N{NO-BREAK SPACE}b", False), ("a\N{LINE SEPARATOR}b", False),
+    ("", True),
+])
+def test_simple_glob(guard_module, text, simple):
+    assert guard_module.simple_glob(text) is simple
+
+
+def test_glob_parts(guard_module):
+    parts = guard_module.glob_parts
+    assert parts("*.cs !**/bin/**,x", True) == [("*.cs", False), ("**/bin/**", True), ("x", False)]
+    assert parts("![{]x,**/S/*", True) == [("![{]x,**/S/*", False), ("[{]x", False), ("**/S/*", False)]
+    assert parts("!a b,c", False) == [("!a b,c", False)]
 
 
 def test_case_descriptions_are_unique():
