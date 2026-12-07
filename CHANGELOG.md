@@ -2,9 +2,9 @@
 
 All notable changes to spec-kit-ac are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
-[Semantic Versioning](https://semver.org/). 0.1.5 is the last release in this repository.
+[Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.6] - 2026-12-07
 
 ### Fixed
 
@@ -243,6 +243,7 @@ interactive Claude Code; first used in a real project (Habit Tracker).
 - An end-to-end sample with a planted implementation bug and a contradicting second feature
   (`tests/e2e/`).
 
+[0.1.6]: https://github.com/theyur/spec-kit-ac/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.5
 [0.1.4]: https://github.com/theyur/spec-kit-ac/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/theyur/spec-kit-ac/compare/v0.1.2...v0.1.3

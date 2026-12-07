@@ -7,7 +7,7 @@ implementation, reviewed and locked; isolated Claude Code subagents translate th
 implementation), and judge every failing test. Isolation is enforced by a fail-closed guard hook and
 deterministic scripts, not only by instructions.
 
-> **Status: v0.1.5 released; this is the last release in this repository** ([changelog](CHANGELOG.md)). The CLI and the extension have run end to
+> **Status: v0.1.6 released** ([changelog](CHANGELOG.md)). The CLI and the extension have run end to
 > end with a live model on a sample project and are installed in their first real project, Habit
 > Tracker. v1.0 targets Windows with uv and PowerShell 7 and interactive Claude Code. Progress is
 > tracked in [docs/steps/TRACKER.md](docs/steps/TRACKER.md).
@@ -26,10 +26,8 @@ is detected or asked once by `/speckit-ac-init`.
 The latest release:
 
 ```bash
-uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.5
+uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.6
 ```
-
-`master` is frozen at 0.1.5: it gets no further changes.
 
 To move an installed tool to another version, add `--reinstall` and run `speckit-ac upgrade` in each
 project.
@@ -98,7 +96,7 @@ changelog notes).
   it never reports and the PR stays blocked; the maintainer reruns it from a branch.
 - Releases: after `master` carries a final version and a dated `CHANGELOG.md` section, a `vX.Y.Z` tag
   triggers the release workflow, which checks the versions, runs the tests, builds and publishes the
-  GitHub Release. This repository is frozen at 0.1.5; no further releases or `.dev0` versions follow.
+  GitHub Release.
 
 ## License
 
