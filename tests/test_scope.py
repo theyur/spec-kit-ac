@@ -38,6 +38,17 @@ def aclib(monkeypatch):
     return module
 
 
+@pytest.fixture
+def ac_scope(monkeypatch, aclib):
+    """Load the tracked scope module so coverage records the tested payload code."""
+    monkeypatch.syspath_prepend(str(PAYLOAD / "scripts"))
+    monkeypatch.setitem(sys.modules, "aclib", aclib)
+    spec = importlib.util.spec_from_file_location("ac_scope_in_process", PAYLOAD / "scripts" / "ac_scope.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def project_with(tmp_path, **extra):
     return make_project(tmp_path / "p", config={**CONFIG, **extra}).resolve()
 
@@ -165,6 +176,12 @@ def plan(project, folder, *extra):
     return json.loads(ok(result)) if result.returncode == 0 else result
 
 
+def plan_in_process(ac_scope, project, folder, *, full=False):
+    cfg = ac_scope.aclib.load_config(project)
+    feature = ac_scope.aclib.resolve_feature(project, None, cfg)
+    return ac_scope.plan(project, cfg, feature, full, folder)
+
+
 def test_plan_current_with_the_filter(tmp_path, aclib):
     project = project_with(tmp_path, acTestFilter=FILTER)
     folder = analyze(project)
@@ -176,20 +193,22 @@ def test_plan_current_with_the_filter(tmp_path, aclib):
     assert json.loads((project / folder / "ac-scope.json").read_text(encoding="utf-8")) == result
 
 
-def test_plan_full_requested(tmp_path, aclib):
+def test_plan_full_requested(tmp_path, aclib, ac_scope):
     project = project_with(tmp_path, acTestFilter=FILTER)
     folder = analyze(project)
-    result = plan(project, folder, "--full")
+    result = plan_in_process(ac_scope, project, folder, full=True)
     assert result["scope"] == "full" and result["reasons"] == ["full requested"]
     assert result["command"] == aclib.ac_test_command(CONFIG, folder)
     write(project / S1 / "spec.md", "# Spec\n\nChanges the rule of F002.\n")
-    assert plan(project, folder, "--full")["warnings"] == []  # a full run needs no advice to run full (review nit)
+    result = plan_in_process(ac_scope, project, folder, full=True)
+    assert result["warnings"] == []
+    assert plan(project, folder, "--full") == result
 
 
-def test_plan_without_the_key_is_full(tmp_path):
+def test_plan_without_the_key_is_full(tmp_path, ac_scope):
     project = make_project(tmp_path / "p").resolve()
     folder = analyze(project)
-    result = plan(project, folder)
+    result = plan_in_process(ac_scope, project, folder)
     assert result["scope"] == "full" and "no acTestFilter" in result["reasons"][0]
     assert "--filter" not in result["command"]
 
@@ -202,10 +221,10 @@ def test_plan_without_the_key_is_full(tmp_path):
      "full", "lists cross-feature changes"),
     ("## Build\nsuccess\n", "full", "has no Cross-feature changes section"),
 ])
-def test_plan_reads_the_cross_feature_changes(tmp_path, section, scope, reason):
+def test_plan_reads_the_cross_feature_changes(tmp_path, ac_scope, section, scope, reason):
     project = project_with(tmp_path, acTestFilter=FILTER)
     folder = analyze(project, f"# Writer report — F001 / run-001\n{section}## Missing packages\nNone.\n")
-    result = plan(project, folder)
+    result = plan_in_process(ac_scope, project, folder)
     assert result["scope"] == scope, result
     if reason:
         assert any(reason in r and "run-001" in r for r in result["reasons"]), result
@@ -215,11 +234,11 @@ def test_plan_reads_the_cross_feature_changes(tmp_path, section, scope, reason):
                                         ("Previously 100.00, Feature 002.", True),
                                         ("Our own tag F001, folder 001-alpha, feature 001.", False),
                                         ("F0021, 002-betamax, feature 0021, FR-002.", False)])
-def test_plan_warns_when_the_spec_names_another_feature(tmp_path, spec, named):
+def test_plan_warns_when_the_spec_names_another_feature(tmp_path, ac_scope, spec, named):
     project = project_with(tmp_path, acTestFilter=FILTER)
     write(project / S1 / "spec.md", f"# Spec\n\n{spec}\n")
     folder = analyze(project)
-    result = plan(project, folder)
+    result = plan_in_process(ac_scope, project, folder)
     assert result["scope"] == "current"
     assert bool(result["warnings"]) is named
     if named:
@@ -233,16 +252,20 @@ def test_plan_needs_a_writer_report(tmp_path):
 
 
 @pytest.mark.parametrize("given", ["other", "absolute-other", "missing marker"])
-def test_plan_needs_the_active_analyze_folder(tmp_path, given):
+def test_plan_needs_the_active_analyze_folder(tmp_path, ac_scope, given):
     project = project_with(tmp_path, acTestFilter=FILTER)
     folder = analyze(project)
     write(project / RUN / "analyze-9/.keep", "")
     if given == "missing marker":
         (project / ".workflow/active-run.json").unlink()
         failed(plan(project, folder), 1, "No active run")
+        with pytest.raises(ac_scope.aclib.AcError, match="No active run"):
+            plan_in_process(ac_scope, project, folder)
         return
     wrong = f"{RUN}/analyze-9" if given == "other" else str(project / RUN / "analyze-9")
     failed(plan(project, wrong), 1, "must be the active analyze folder")
+    with pytest.raises(ac_scope.aclib.AcError, match="must be the active analyze folder"):
+        plan_in_process(ac_scope, project, wrong)
     assert not (project / RUN / "analyze-9/ac-scope.json").exists()
 
 
@@ -276,11 +299,13 @@ def test_last_full_in_the_latest_run(tmp_path):
     assert last_full(project) == ["last full run of F001: run-002/analyze-1 (2026-12-02)"]
 
 
-def test_last_full_only_in_an_older_run(tmp_path):
+def test_last_full_only_in_an_older_run(tmp_path, ac_scope):
     project = make_project(tmp_path / "p")
     results(project, "run-001", "analyze-1", "Scope: full (every feature)\nDate: 2026-12-01\n\n")
     results(project, "run-002", "analyze-1", "Scope: current feature F001 only (regression not run)\nDate: 2026-12-03\n\n")
-    lines = last_full(project)
+    cfg = ac_scope.aclib.load_config(project)
+    feature = ac_scope.aclib.resolve_feature(project, None, cfg)
+    lines = ac_scope.last_full(project, feature)
     assert lines[0] == "last full run of F001: run-001/analyze-1 (2026-12-01)"
     assert lines[1].startswith("WARNING: no full run since the latest writer run (run-002)")
 
@@ -323,7 +348,7 @@ CHANGED = NONE_REPORT.replace("\nNone.\n\n## Missing", "\n| Support/Shared/Ctx.c
     ([("run-001", None, "full")], "current", None),  # an old run without a report, a full run since
     ([("run-001", None, None)], "full", "run-001 is missing"),  # an old run without a report, unchecked
 ])
-def test_plan_checks_every_writer_run_since_the_last_full_run(tmp_path, history, scope, reason):
+def test_plan_checks_every_writer_run_since_the_last_full_run(tmp_path, ac_scope, history, scope, reason):
     """Local review: a second tests-write (run-002, no changes) must not hide run-001's cross-feature changes."""
     project = project_with(tmp_path, acTestFilter=FILTER)
     for run, report, analyzed in history:
@@ -333,7 +358,9 @@ def test_plan_checks_every_writer_run_since_the_last_full_run(tmp_path, history,
         if analyzed:
             finished(project, run, analyzed)
     folder = analyze(project, run=f"{S1}/ac/runs/run-002")
-    result = plan(project, folder)
+    result = plan_in_process(ac_scope, project, folder)
     assert result["scope"] == scope, result
     if reason:
         assert any(reason in r and "no full run followed it" in r for r in result["reasons"]), result
+    else:
+        assert result["reasons"] == ["only F001's tests (acTestFilter)"]
