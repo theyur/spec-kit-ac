@@ -1,7 +1,7 @@
 # The AC workflow
 
-> Describes the **target behaviour** of the `ac` extension. It is implemented across tracker steps
-> 2–6 ([docs/steps/TRACKER.md](steps/TRACKER.md)); until then parts of it exist only on paper.
+> Describes the acceptance-test workflow shipped by the `ac` extension. See the
+> [tracker](steps/TRACKER.md) for implementation and verification records.
 > Design decisions: [DESIGN.md](DESIGN.md). Origin of the method:
 > [reference/WORKFLOW-SETUP-CT.md](reference/WORKFLOW-SETUP-CT.md) §0–2, §8.
 
@@ -248,7 +248,8 @@ a matching marker is denied every call.
   (written by init for the runner, with `{tag}` replaced by the feature tag) to `acTestCommand`.
   `ac_scope.py plan` decides the scope and records it in the analyze folder (`ac-scope.json`). It switches
   to `full` by itself when the config has no `acTestFilter`, and when a writer report since the last full run lists
-  cross-feature changes (the writer changed other features' code, so their tests must run). It warns,
+  cross-feature changes. A missing writer report or missing cross-feature section in that
+  interval also triggers a full run. It warns,
   without switching, in a current run when the feature's `spec.md` names another feature: a `SUPERSEDED` result shows up
   only in a full run. `ac-results.md` records the scope (`Scope:`, `Date:`). In a current-feature run the
   regression section says "not run", never zero counts, and a result of any other feature fails the

@@ -144,6 +144,9 @@ Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` →
 
 ## 9. Packaging and distribution
 
+The project resumed releases with v0.1.6. The earlier freeze remains in the
+[decision log](#decision-log).
+
 - Own repository (this one). Habit Tracker (`<habit-tracker>`) is only
   the first consumer.
 - A **native spec-kit extension** (`extension.yml`, id `ac`). spec-kit 1.0.2 facts checked on
