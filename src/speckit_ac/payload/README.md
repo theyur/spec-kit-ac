@@ -11,7 +11,7 @@ It is shipped as package data and is not a Python package (no `__init__.py`). Th
 `.extensionignore` keeps any `__pycache__` / `*.pyc` out of the installed copy anyway.
 Scripts in it run later, inside the target project, with the Python command stored in
 `.workflow/config.json` (`<python> .specify/extensions/ac/scripts/<name>.py`, path relative to the
-session's working directory; see [docs/CONFIG.md](../../../docs/CONFIG.md)). They find the project root
+session's working directory; see the [configuration guide](https://github.com/theyur/spec-kit-ac/blob/master/docs/CONFIG.md)). They find the project root
 from their own location (`.specify/extensions/ac/scripts/` → four levels up).
 
 ## Layout

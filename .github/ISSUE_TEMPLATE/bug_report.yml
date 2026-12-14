@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a problem in the supported workflow
+body:
+  - type: markdown
+    attributes:
+      value: Keep suspected vulnerabilities and confidential diagnostics out of public issues.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and environment
+      description: Include speckit-ac, Windows, Spec Kit, Claude Code, .NET SDK, and framework and runner where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Command and reproduction steps
+      description: Use a minimal example with non-confidential data.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Review doctor output before sharing. Remove secrets, local paths, personal details and proprietary content. Keep raw TRX and guard logs private.
+      render: text

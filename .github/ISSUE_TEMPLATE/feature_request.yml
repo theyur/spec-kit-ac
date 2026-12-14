@@ -1,0 +1,20 @@
+name: Feature request
+description: Propose an improvement or discuss a use case
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Explain how it relates to the supported workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior and alternatives
+    validations:
+      required: true
+  - type: input
+    id: contribution
+    attributes:
+      label: Would you like to contribute to this change?
