@@ -14,6 +14,9 @@ deterministic scripts, not only by instructions.
 
 ## Prerequisites (target project)
 
+The extension requires **GitHub Spec Kit** and **interactive Claude Code**.
+**C# is the only supported language** for the application and its acceptance tests.
+
 - spec-kit installed and initialised (`.specify/`, `specs/NNN-*/`, constitution).
 - A `CLAUDE.md`.
 - A .NET solution (`.sln` or `.slnx`).
@@ -91,9 +94,9 @@ changelog notes).
 
 - Pull requests go against `master`, which is protected: the checks `test (3.11)`, `test (3.14)`
   (pytest on Windows), `SonarCloud Code Analysis` and `CodeQL` must pass.
-- If you contribute from a fork, open one PR against `master`. The Windows tests may need maintainer
-  approval. Sonar skips the fork, so its required check can stay pending. You don't need a token.
-  See [how we review fork contributions](docs/FORK-VALIDATION.md) for the second PR and its rollout status.
+- **Contributing from a fork?** Open one PR against `master` and push updates to the same branch.
+  The maintainer reviews your changes and opens a second PR with credit to you. Only that PR
+  merges. See [how fork contributions work](docs/FORK-VALIDATION.md) for checks and updates.
 - Releases: after `master` carries a final version and a dated `CHANGELOG.md` section, a `vX.Y.Z` tag
   triggers the release workflow, which checks the versions, runs the tests, builds and publishes the
   GitHub Release.

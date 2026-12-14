@@ -1,10 +1,11 @@
 # Sonar validation and owner recovery
 
 The owner controls GitHub and Sonar settings, credentials, live trials and
-merges. During migration, keep merges paused except for the reviewed migration
-PR. Verify the resulting master analysis before resuming ordinary merges.
+merges. The migration to secretless analysis is complete. For any future
+migration, pause other merges until the owner verifies the resulting
+`master` analysis.
 
-## Normal operation after activation
+## Normal operation
 
 Use the [two-PR procedure](FORK-VALIDATION.md) for a fork. Owner work
 uses one PR. No manual dispatch for a healthy scan. A fresh Windows
@@ -92,9 +93,8 @@ afterward and enter shutdown for unexpected or uncertain live exposure.
 
 ## If trust is intact
 
-Before installation fix the migration PR on a newly reviewed head.
-After installation, retry complete unchanged runs only. Never rerun a
-subset of jobs to reuse earlier results. If primary analysis is broken,
+Retry only a complete run on an unchanged revision. Never rerun a subset
+of jobs to reuse earlier results. If primary analysis is broken,
 the owner disables **SonarQube Cloud** and drains its runs before using
 **Sonar recovery**. Keep required checks active throughout.
 

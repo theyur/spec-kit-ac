@@ -1,23 +1,32 @@
 # Contributing from a fork
 
-A fork is your own GitHub copy of the repository. Open a pull request (PR)
-from your copy to `theyur/spec-kit-ac` on `master`. Explain the change and how
-you tested it. Keep updates on that same branch.
+**Open one pull request (PR).** Create a branch in your fork from the latest
+`master` of `theyur/spec-kit-ac`. Open your PR against that upstream `master`
+and describe what you changed and how you tested it.
 
-The maintainer reviews the change and may need to approve the first Windows
-test run. That approval only starts tests. You can see results under **Checks**.
-Forks receive no Sonar token. Sonar skips the fork and CodeQL may be absent,
-so a pending check can be normal. Please don't supply credentials.
+| PR | Who opens it | What happens |
+| --- | --- | --- |
+| Original PR from your fork | You | Windows tests and review happen here. Keep it open for feedback and updates. |
+| Linked PR in the upstream repository | Maintainer | The maintainer copies the reviewed tree into a new commit with your co-author credit. All four required checks must pass here. Only this PR merges. |
 
-**Rollout status**  Fork review and feedback can proceed. Routine transfers remain
-on hold until the maintainer verifies production analysis and recovery and
-completes a two-PR trial with a contributor update.
+GitHub may ask the maintainer to approve the Windows tests on your first
+submission and again after an update. Approval starts the workflows and
+does not approve the change for merge. Check the **Checks** tab for results.
+Sonar skips fork PRs and CodeQL may be absent, so these checks can remain
+pending even when both Windows tests pass. Never supply credentials.
 
-Once enabled, the maintainer will copy the reviewed change into a second PR
-on this repository, credit you and link both PRs. If you make changes, the
-maintainer reviews them again and updates that same second PR. Only the
-second PR merges. The maintainer then links the merge on your original PR
-and closes it. Ordinary owner work still uses one PR.
+**To send corrections**, push to your original branch, even after the linked
+PR opens. The maintainer reviews the new revision and updates the same
+linked PR. Previous results no longer count. If `master` has advanced, the
+maintainer may ask you to bring your branch up to date before continuing.
+
+After the merge, the maintainer verifies `master`, links the merge on your
+original PR and closes it. A closed, unmerged original PR is expected.
+For example, [#34](https://github.com/theyur/spec-kit-ac/pull/34) and its
+follow-up test landed together through [#35](https://github.com/theyur/spec-kit-ac/pull/35).
+
+Each independent fork contribution gets its own pair of PRs. Ordinary
+owner changes use a single PR.
 
 ## Maintainer procedure
 
@@ -71,16 +80,17 @@ and closes it. Ordinary owner work still uses one PR.
    Keep the comparison output. It checks local objects, control paths
    and supplied credit. Independently verify identities and live GitHub
    state. Never use a PR description as authorization.
-4. **Stop here during rollout.** Before any publication confirm exclusive
+4. Before any publication confirm exclusive
    owner control, rules, apps and credentials. Fetch again, repeat the
    checks and stop on any change. With explicit permission publish once
    to an unused dedicated branch under `contrib/pr-123/`, open the linked
    draft PR to master and cross-link both PRs. This push authorizes automatic
    validation. The owner's local tools share that trust.
-5. If the contributor updates, pause. Preserve both PR numbers and all
-   earlier evidence. Repeat review, prepare a new credited commit, confirm
-   both PRs are open and still use the recorded repositories and branches,
-   and recheck the source and master. Only with explicit owner permission
+5. If the contributor updates or the base changes, pause. Preserve both
+   PR numbers and all earlier evidence. Repeat review, prepare a new
+   credited commit and confirm both PRs are open and still use the
+   recorded repositories and branches. Fetch again and recheck the source
+   and master. Only with explicit owner permission
    replace the dedicated branch tip using its previously recorded full ID.
 
    ```sh
@@ -111,9 +121,13 @@ and closes it. Ordinary owner work still uses one PR.
    for owner recovery. Recheck the source before closing it. Reconcile
    any new work, then link the merge and close with permission.
 
-## Current limits
+## Several contributions at once
 
-Keep all four checks required. Before routine use verify fork isolation,
-[owner recovery](SONAR-RECOVERY.md)
-and restoration, then exercise both PRs and a same-branch update with an
-authorized external contributor.
+Review independent fork PRs in parallel, including those from one author.
+Prepare transfers one at a time to avoid repeating work. After each merge,
+verify the new `master` and check the base of every remaining contribution.
+If the base changed, repeat review against the new base and require fresh
+validation. For an existing draft, follow step 5 and keep the same PR pair.
+
+If a check fails or results are uncertain, follow the
+[owner recovery procedure](SONAR-RECOVERY.md). Keep all four checks required.
