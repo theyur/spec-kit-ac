@@ -14,6 +14,12 @@ version and an `## [Unreleased]` section until the next release.
   also read the whole glob as one path, so it took the excluded folder for a search root and denied the search.
   A simple `Grep` glob is now judged by its parts only, as Claude Code splits it; a `Glob` pattern and a `Grep`
   glob that is not simple still count as a whole too.
+- A `\` inside a folder name in a `Glob` pattern or `Grep` glob no longer hides `StepDefinitions`, `Support` or the
+  AC folder from the main agent's by-name rule (`**/Step\Definitions/*.cs`, `**/S\upport/*.cs`, also `**\Step\Definitions/*.cs`
+  and absolute patterns). ripgrep reads such a `\` as an escape, while the guard folded it to `/`. A `\` is now read
+  as a separator, as ripgrep reads it on Windows, as an escape, and as Claude Code splits an absolute pattern; the
+  search is denied if any reading reaches those folders. A `\` right before `{`, `}`, `,` or whitespace, or a `\` in
+  a pattern with a `[...]` class, is denied with a hint to write `/` as the separator.
 
 ## [0.1.6] - 2026-12-07
 

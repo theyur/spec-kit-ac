@@ -455,3 +455,20 @@ Status values: `todo` · `spec-draft` · `spec-approved` · `planning` · `imple
     it could reach only a copy of the AC folder at a path containing ` !` (the same class the 0.1.6 pattern-rule skip
     already allows); (2) no live check in Claude Code: the split is the one PR 29 checked live; (3) not released:
     projects get it with `speckit-ac upgrade` after the next release.
+- **Step 24 (guard fix for GitHub issue #39; no step spec):**
+  - Cause: `path_text()` folded every `\` in a Glob `pattern` / Grep `glob` to `/`, so `**/Step\Definitions/*.cs`
+    looked like `Step/Definitions`; ripgrep reads `\D` as `D` and matched `StepDefinitions`.
+  - Fix: the pattern is split once with each `\` marked (same parts and negation as before), then each part is judged
+    in four readings (`glob_readings`: separator, ripgrep on Windows, escape, Claude Code's absolute-pattern split) by
+    the by-name rule and `search_roots`. A `\` before `{`, `}`, `,` or whitespace, a `\` in a pattern with a class,
+    or a NUL is denied outright with its own message (`unjudged_escape`). Plan and five critic rounds (Fable, high):
+    `.claude/plans/guard-backslash-escape.*`.
+  - Closes step 23's open item 1: `Program.cs\ !tests/App.AcceptanceTests/**` is now denied.
+  - Tests pinned: against the old guard every new DENY row is ALLOW except `tests\App.AcceptanceTests\x\..\*.cs` and
+    `a\}` (unbalanced brace); every mutant fails a case except dropping the separator or the escape reading in
+    `search_roots` alone (equivalent: the other readings give the same roots).
+  - Open items: (1) a Bash command that escapes a letter (`cat <ac>/Step\Definitions/A.cs`) still gets through
+    (WORKFLOW §6); (2) no live check in Claude Code: the Windows and absolute-pattern readings come from the globset
+    sources and a mirror of an older Claude Code `utils/glob.ts`; (3) not released: projects get it with
+    `speckit-ac upgrade` after the next release.
+  - The outright deny of an unreadable `\` (DESIGN 2026-12-19) was confirmed by the user.
