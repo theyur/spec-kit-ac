@@ -545,6 +545,54 @@ NEW_CASES = [
          {"pattern": "x", "glob": "[a]*.md tests/App.AcceptanceTests/Features/../*.cs"}, DENY),
         ("Greps *.cs excluding the AC folder's Support by its full path", "Grep",  # the text rule, not issue 38
          {"pattern": "x", "glob": "*.cs !tests/App.AcceptanceTests/Support/**"}, DENY),
+        # issue 39: \ read as a separator and as an escape (glob_readings); the issue's table
+        ("Globs StepDefinitions with an escaped letter", "Glob", {"pattern": r"**/Step\Definitions/*.cs"}, DENY),
+        ("Greps a StepDefinitions glob with an escaped letter", "Grep",
+         {"pattern": "x", "glob": r"**/Step\Definitions/*.cs"}, DENY),
+        ("Globs Support with an escaped letter", "Glob", {"pattern": r"**/S\upport/*.cs"}, DENY),
+        # an absolute pattern: Claude Code searches from the folder before the first wildcard (prefix reading)
+        ("Globs an absolute AC name with an escaped letter in a brace list", "Glob",
+         {"pattern": r"{root}\tests\App.Acceptance{Tes\ts}/**"}, DENY),
+        ("Globs an absolute StepDefinitions with an escaped letter in a brace list", "Glob",
+         {"pattern": r"{root}\tests\Step{Defin\itions,x}/*.cs"}, DENY),
+        ("Globs an absolute **\\StepDefinitions with an escaped letter", "Glob",
+         {"pattern": r"{root}\**\Step\Definitions/*.cs"}, DENY),
+        ("Globs an absolute src\\**\\*.cs", "Glob", {"pattern": r"{root}\src\**\*.cs"}, ALLOW),
+        # globset on Windows: an escaped backslash right before ** is a separator (Windows reading only)
+        ("Globs Support with an escaped letter and an escaped backslash before **", "Glob",
+         {"pattern": r"Sup\port\\**/*.cs"}, DENY),
+        ("Globs the AC name with an escaped letter and an escaped backslash before **", "Glob",
+         {"pattern": r"tests/App.Acceptance\Tests\\**"}, DENY),
+        # globset on Windows: a backslash right after ** is a separator
+        ("Globs **\\StepDefinitions with an escaped letter", "Glob", {"pattern": r"**\Step\Definitions/*.cs"}, DENY),
+        ("Greps a second part **\\Support with an escaped letter", "Grep",
+         {"pattern": "x", "glob": r"*.md,**\S\upport/*.cs"}, DENY),
+        ("Globs src/**\\<ac name> with an escaped letter", "Glob", {"pattern": r"src/**\App.Acceptance\Tests/**"},
+         DENY),
+        ("Globs **/<ac name> with an escaped letter", "Glob", {"pattern": r"**/App.Acceptance\Tests/**"}, DENY),
+        ("Greps a second part **/<ac name> with an escaped letter", "Grep",
+         {"pattern": "x", "glob": r"*.md **/App.Acceptance\Tests/**"}, DENY),
+        ("Greps a second part StepDefinitions with an escaped letter after a comma", "Grep",
+         {"pattern": "x", "glob": r"*.cs,**/Step\Definitions/**"}, DENY),
+        # decided only by search_roots
+        ("Globs the AC folder with an escaped letter through x/..", "Glob",
+         {"pattern": r"tests/App.Acceptance\Tests/x/../*.cs"}, DENY),
+        ("Greps a part naming the AC folder with an escaped letter through x/..", "Grep",
+         {"pattern": "x", "glob": r"Program.cs tests/App.Acceptance\Tests/x/../*.cs"}, DENY),
+        ("Globs the AC folder with an escaped letter through a folder with a space", "Glob",
+         {"pattern": r"tests/App.Acceptance\Tests/x y/../*.cs"}, DENY),
+        ("Globs the AC folder in backslashes through x\\..", "Glob", {"pattern": r"tests\App.AcceptanceTests\x\..\*.cs"},
+         DENY),
+        ("Globs the AC folder's StepDefinitions with an escaped letter", "Glob",
+         {"pattern": r"tests/App.AcceptanceTests/Step\Definitions/*.cs"}, DENY),
+        # still allowed
+        ("Greps the regex \\[Binding\\] in *.cs", "Grep", {"pattern": r"\[Binding\]", "glob": "*.cs"}, ALLOW),
+        ("Greps *.cs with a negated StepDefinitions glob with an escaped letter", "Grep",
+         {"pattern": "x", "glob": r"*.cs !**/Step\Definitions/**"}, ALLOW),
+        ("Globs src\\App\\*.cs", "Glob", {"pattern": r"src\App\*.cs"}, ALLOW),
+        ("Globs **\\*.cs", "Glob", {"pattern": r"**\*.cs"}, ALLOW),
+        ("Globs the AC folder's Features in backslashes", "Glob",
+         {"pattern": r"tests\App.AcceptanceTests\Features\*.feature"}, ALLOW),
         ("Greps with a negated StepDefinitions glob", "Grep", {"pattern": "x", "glob": "!**/StepDefinitions/**"},
          ALLOW),
         ("Greps *.cs with a negated Support glob", "Grep", {"pattern": "x", "glob": "*.cs !**/Support/**"}, ALLOW),
@@ -709,6 +757,61 @@ def test_pattern_rule_names_path_as_the_way_out(project):
     """0.1.6: a Glob pattern that picks Support/ by name is denied with a hint to give another such folder as `path`."""
     code, reason = run_case(project, MAIN, "Glob", {"pattern": "**/Support/*.cs"}, NONE)
     assert code == DENY and "give it as `path`" in reason
+
+
+UNJUDGED_HINT = "write the folder separator as `/`"
+
+
+@pytest.mark.parametrize("tool, tool_input", [
+    ("Glob", {"pattern": r"a\{b}"}),
+    ("Glob", {"pattern": "a\\}"}),
+    ("Glob", {"pattern": r"src\[ab]*.cs"}),
+    ("Glob", {"pattern": "a\\]"}),
+    ("Glob", {"pattern": r"a\,b"}),
+    ("Grep", {"pattern": "x", "glob": r"Program.cs\ !tests/App.AcceptanceTests/**"}),  # TRACKER step 23, open item 1
+    ("Glob", {"pattern": "a\\\tb"}),
+    ("Glob", {"pattern": "a\\\nb"}),
+    ("Glob", {"pattern": "a\\\N{ZERO WIDTH NO-BREAK SPACE}b"}),
+    ("Glob", {"pattern": "a\x00b"}),
+    ("Glob", {"pattern": r"**/{[\^],Step\Definitions}/{[z],*.cs}"}),  # a `\` in a class moves its end (review-2 F2)
+    ("Glob", {"pattern": r"src\x\[A-Z]*.cs"}),
+    ("Glob", {"pattern": r"*{\{,/*/}{x\},StepDefinitions}/*.cs"}),  # ripgrep: `*/*/StepDefinitions/*.cs`
+], ids=lambda value: repr(value))
+def test_unjudged_escape_is_denied_with_its_own_rule(project, tool, tool_input):
+    """Issue 39: a `\\` the guard cannot read as ripgrep does is denied, with a hint to write `/` instead."""
+    code, reason = run_case(project, MAIN, tool, tool_input, NONE)
+    assert code == DENY and UNJUDGED_HINT in reason, reason
+
+
+def test_pattern_rule_keeps_its_own_message(project):
+    code, reason = run_case(project, MAIN, "Glob", {"pattern": "**/StepDefinitions/**"}, NONE)
+    assert code == DENY and UNJUDGED_HINT not in reason
+
+
+def test_glob_readings(guard_module):
+    g = guard_module
+    m = g.GLOB_ESCAPE
+    assert g.prefix_reading(f"C:{m}tests{m}App.Acceptance{{Tes{m}ts}}/**") == "C:/tests/App.Acceptance{Tests}/**"
+    assert g.prefix_reading(f"a{m}b{m}c") == "a/b/c"  # no wildcard: dirname as separators
+    assert g.windows_reading(f"{m}**{m}X") == "**/X"  # `**` judged on the characters as written
+    assert g.windows_reading(f"a{m}{m}b") == "a/b" and g.windows_reading(f"a{m}") == "a"
+    assert "**/StepDefinitions" in g.glob_readings(g.mark_escapes(r"**/Step\\Definitions"))  # escape reading only
+    readings = g.glob_readings(g.mark_escapes(r"**\Step\Definitions/*.cs"))
+    assert {"**/Step/Definitions/*.cs", "**/StepDefinitions/*.cs", "**StepDefinitions/*.cs"} <= set(readings)
+    assert set(g.glob_readings(g.mark_escapes(r"a\.\b"))) == {"a/b", "a.b"}  # `/./` folded
+
+
+@pytest.mark.parametrize("text", ["*.cs !**/bin/**", "a,b\tc", "*.{cs,fs}", "[!x]*", "a\\b",
+                                  "a\N{ZERO WIDTH NO-BREAK SPACE}b", "a\N{NO-BREAK SPACE}b", "", r"!t\A\**"])
+def test_marker_keeps_simple_glob(guard_module, text):
+    assert guard_module.simple_glob(guard_module.mark_escapes(text)) is guard_module.simple_glob(
+        guard_module.path_text(text))
+
+
+def test_unjudged_escape(guard_module):
+    unjudged = guard_module.unjudged_escape
+    assert unjudged("a\x00b") and unjudged(r"a\{") and unjudged("a\\ b") and unjudged(r"a\b[c]")
+    assert not unjudged(r"a\0b") and not unjudged(r"a\b") and not unjudged(r"a\*") and not unjudged(r"a\\b")
 
 
 @pytest.mark.parametrize("text", ["{not json", "", "[]", '{"tool_name": "Read", "tool_input": "x"}'])

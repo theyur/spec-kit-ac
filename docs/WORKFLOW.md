@@ -295,9 +295,9 @@ a matching marker is denied every call.
   - a `Grep` or `Glob` whose search root is a copy or lies in its `StepDefinitions/` or `Support/`. The
     search root is the `path` (resolved against the cwd), or the cwd when there is none, and also that
     folder joined with the leading literal folders of the Glob `pattern` or the Grep `glob` (of each
-    part, when a `glob` lists several). So `tests` + `App.AcceptanceTests/**` is denied, and from the
-    repo root so is `Glob tests/<ac>/*.csproj` or `…/**/*.feature`. A negated part of a simple Grep
-    glob (below) adds no root;
+    part, when a `glob` lists several), in each reading of `\` (below). So `tests` +
+    `App.AcceptanceTests/**` is denied, and from the repo root so is `Glob tests/<ac>/*.csproj` or
+    `…/**/*.feature`. A negated part of a simple Grep glob (below) adds no root;
   - a `Grep` or `Glob` whose Glob `pattern` or a positive part of whose Grep `glob` picks the step
     definitions by name below any root: it has `StepDefinitions` or `Support` as a whole segment
     anywhere, also after a wildcard, in any brace expansion of the pattern (`**/StepDefinitions/*.cs`,
@@ -307,8 +307,15 @@ a matching marker is denied every call.
     whole folder, so `**/foo{Support,x}/**` and `**/Support{Tickets,Cases}/**` are allowed. A `[...]`
     class is one unit, as in Claude Code. A pattern that cannot be expanded (unbalanced braces, more
     than 64 braces or alternatives) or is longer than 4096 characters is denied. Case is
-    ignored and `./` folded; `\` is folded to `/`, which matches Windows only (on other systems Claude
-    Code reads it as an escape). A Grep `glob` is split into parts as Claude Code does, and a part
+    ignored and `./` folded. A `\` is read four ways, and the pattern is denied if any reading reaches
+    the folders: as a separator; as ripgrep reads it on Windows (a separator right after `**`, and an
+    escaped `\\` right before `**`; anywhere else an escape, so `**/Step\Definitions/*.cs` is
+    `StepDefinitions`); as an escape everywhere (ripgrep on other systems); and as Claude Code splits
+    an absolute Glob pattern (the folder before the first wildcard is the search root, its `\`
+    separators). These were traced from the ripgrep and Claude Code sources, not checked live. A `\`
+    right before `{`, `}`, `,` or whitespace, or a `\` in a pattern that has a `[...]` class, is denied
+    outright, since there ripgrep and the guard disagree on the pattern's structure: write `/` as the
+    separator. A Grep `glob` is split into parts as Claude Code does, and a part
     starting with `!` is skipped only in a **simple** glob: once `\` is folded, no `[`, `]`, `{` or `}`,
     and no whitespace but ASCII. In any other glob every part counts, its `!` dropped, so a part read one way
     by the guard and another by Claude Code cannot hide a positive glob. This rule also denies such a
@@ -326,7 +333,8 @@ a matching marker is denied every call.
   `**/StepDefinitions*/*.cs`, `**/[S]upport/**`, `tests/App.Acc*/**`), a pattern whose wildcard stands for the AC folder (`Glob tests/*/**/*.cs`), a
   plain repo-wide search (a `Grep` with no `path` and no `glob`, or `Glob **/*.cs`, reads or lists
   every file, step definitions included; blocking it would block every repo-wide search), and a Bash
-  command that doesn't name the folders (a variable, a glob, a recursive `grep` from above). Bash can also
+  command that doesn't name the folders (a variable, a glob, a recursive `grep` from above) or that
+  escapes a letter of their name (`cat <ac>/Step\Definitions/A.cs`: Bash reads `\D` as `D`). Bash can also
   write the files the guard denies to the main agent's tools (locks, `runs/`, `<refsDir>`, the
   active-run marker). A marker forged that way also carries the `taskMessage` the launch rule
   compares with, so it would let the main agent start an AC role with any prompt; the launch rule

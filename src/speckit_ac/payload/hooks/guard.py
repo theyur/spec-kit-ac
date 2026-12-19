@@ -201,11 +201,11 @@ def overlaps(a, b):
 BUILD_FOLDER = re.compile(r"^(bin|obj)([-_.].*)?$", re.IGNORECASE)
 # `StepDefinitions` as a word, or `Support/` as a path segment ("support" alone is ordinary prose).
 ISOLATED_SEGMENT = re.compile(r"(?<![\w.-])(?:stepdefinitions(?![\w.-])|support/)", re.IGNORECASE)
-# A whole segment of a Glob pattern or Grep glob (path_text folded), in each brace expansion of it: bounded by `/` or
-# the ends, so `**/{StepDefinitions,x}/**`, `**/StepDefinitions{/,/}*.cs` and `**/{Step,x}Definitions/**` hit and
-# `**/foo{Support,x}/**` does not. A pattern that cannot be expanded (unbalanced braces, more than BRACE_LIMIT
-# alternatives or braces, longer than GLOB_LIMIT) is denied. A wildcard or class in or attached to the name
-# (`Step*`, `[S]upport`) still gets through (WORKFLOW §6).
+# A whole segment of a Glob pattern or Grep glob (in each reading of `\`, see glob_readings), in each brace expansion
+# of it: bounded by `/` or the ends, so `**/{StepDefinitions,x}/**`, `**/StepDefinitions{/,/}*.cs` and
+# `**/{Step,x}Definitions/**` hit and `**/foo{Support,x}/**` does not. A pattern that cannot be expanded
+# (unbalanced braces, more than BRACE_LIMIT alternatives or braces, longer than GLOB_LIMIT) is denied. A wildcard or
+# class in or attached to the name (`Step*`, `[S]upport`) still gets through (WORKFLOW §6).
 def glob_segment(name):
     return re.compile(r"(?:^|(?<=/))" + name + r"(?=$|/)", re.IGNORECASE)
 
@@ -316,6 +316,69 @@ def path_text(text):
     while "/./" in text:
         text = text.replace("/./", "/")
     return text
+
+
+# A `\` in a Glob pattern or Grep glob (issue 39). ripgrep's globset reads `\X` as a literal `X`, except that on
+# Windows a raw `\` right after `**`, or an escaped `\\` right before `**`, is a separator; for an absolute Glob pattern
+# Claude Code also searches from the text before the first wildcard, cut at its last `/` or `\`, and gives ripgrep only
+# the rest. The guard splits the pattern once with each `\` replaced by GLOB_ESCAPE (so parts and negation are exactly
+# those of the folded text), then judges every reading of glob_readings. Where the guard's tokenizer and ripgrep's
+# disagree on structure (an escaped `{`, `}`, `,` or whitespace; any `\` in a pattern with a `[...]` class, inside which
+# `\` is a plain member for ripgrep), the pattern is not judged: unjudged_escape, denied outright.
+GLOB_ESCAPE = "\0"
+UNJUDGED_ESCAPE = re.compile(r"\\[{},\s\ufeff]|\0")
+UNJUDGED_RULE = ("A `\\` next to `{`, `}`, `,` or whitespace, or a `\\` in a pattern with a `[...]` class, is not "
+                 "judged by the guard: write the folder separator as `/`.")
+
+
+def unjudged_escape(text):
+    """True when a Glob pattern / Grep glob has a `\\` the guard cannot read as ripgrep does, or a NUL (the marker)."""
+    return bool(UNJUDGED_ESCAPE.search(text)) or ("\\" in text and ("[" in text or "]" in text))
+
+
+def mark_escapes(text):
+    """`text` with each `\\` replaced by GLOB_ESCAPE: neither a separator, whitespace nor a glob character."""
+    return text.replace("\\", GLOB_ESCAPE)
+
+
+def windows_reading(marked):
+    """ripgrep on Windows: a marker right after `**` (judged on the characters as written) is `/`, an escaped `\\` is
+    `/` (globset's literal `\\` is a separator before `**`; elsewhere this only over-reads), any other marker escapes
+    the next character, a trailing one is dropped."""
+    out, i = [], 0
+    while i < len(marked):
+        c = marked[i]
+        if c != GLOB_ESCAPE:
+            out.append(c)
+            i += 1
+        elif marked[max(i - 2, 0):i] == "**":
+            out.append("/")
+            i += 1
+        elif i + 1 < len(marked):
+            out.append("/" if marked[i + 1] == GLOB_ESCAPE else marked[i + 1])
+            i += 2
+        else:
+            i += 1
+    return "".join(out)
+
+
+def prefix_reading(marked):
+    """Claude Code's split of an absolute Glob pattern: the text before the first `*?[{` (all of it when there is none)
+    up to its last `/` or marker is the search folder, every marker there a separator; ripgrep reads the rest
+    (windows_reading). Applied to every pattern: the guard does not rely on Claude Code's absolute-path test."""
+    found = re.search(r"[*?\[{]", marked)
+    end = found.start() if found else len(marked)
+    cut = max(marked.rfind("/", 0, end), marked.rfind(GLOB_ESCAPE, 0, end))
+    return marked[:cut + 1].replace(GLOB_ESCAPE, "/") + windows_reading(marked[cut + 1:])
+
+
+def glob_readings(marked):
+    """Each reading of the markers in a marked part, `/./` folded: as separators, as ripgrep on Windows, as escapes
+    everywhere (ripgrep elsewhere; `\\\\` over-read as nothing), and as Claude Code splits an absolute pattern.
+    `\\*` and `\\?` become wildcards in the escape readings (ripgrep: literals), which can only over-deny."""
+    readings = [marked.replace(GLOB_ESCAPE, "/"), windows_reading(marked), marked.replace(GLOB_ESCAPE, ""),
+                prefix_reading(marked)]
+    return list(dict.fromkeys(path_text(r) for r in readings))
 
 
 def check_ac_project(root, cfg):
@@ -462,56 +525,67 @@ class Guard:
         """The folders a Grep/Glob reads: its `path` (or the cwd), and that joined with the leading literal folders
         of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas.
         Of a simple Grep glob (see glob_parts) only the parts count, and a negated part is skipped; in any other glob
-        its `!` is dropped."""
+        its `!` is dropped. The leading folders are taken in each reading of `\\` (glob_readings)."""
         path = self.text_value("path")
         base = os.path.join(self.cwd, path) if path is not None else self.cwd
         roots = [norm(base)]
         pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
         if pattern is not None:
             grep = self.tool == "Grep"
-            simple = grep and simple_glob(path_text(pattern))
-            parts = re.split(r"[\s\ufeff,]+", pattern)
+            marked = mark_escapes(pattern)
+            simple = grep and simple_glob(marked)  # the marker is in no set of simple_glob: as on the folded text
+            parts = re.split(r"[\s\ufeff,]+", marked)
             # Claude Code splits a simple glob, so only its parts are globs: the whole of `Program.cs !<ac>/**` would
             # name the folder it excludes. A Glob pattern is never split, and a Grep glob that is not simple may be split
             # otherwise by Claude Code, so there the whole value counts too.
-            for item in parts if simple else [pattern] + parts:
+            for item in parts if simple else [marked] + parts:
                 if simple and item.startswith("!"):
                     continue  # a negated part excludes files: it adds no folder to search
                 if grep:
                     item = item.lstrip("!")
-                literal = []
-                for segment in item.replace("\\", "/").split("/"):
-                    if any(c in segment for c in "*?[{"):
-                        break
-                    literal.append(segment)
-                roots.append(norm(os.path.join(base, *literal)))
+                for reading in glob_readings(item):
+                    literal = []
+                    for segment in reading.split("/"):
+                        if any(c in segment for c in "*?[{"):
+                            break
+                        literal.append(segment)
+                    roots.append(norm(os.path.join(base, *literal)))
         return roots
 
     def pattern_reaches_isolated(self):
         """The Glob `pattern` or Grep `glob` picks the step definitions by name below any root, so the search root never
         names the AC folder (`**/StepDefinitions/**` from the repo root): a positive part has `StepDefinitions` or
         `Support` as a whole segment, or the AC folder's name as one not followed by a literal folder or file
-        (`**/<ac name>/**`; `**/<ac name>/Features/**` is fine), in some brace expansion of it. A pattern too long or
-        one that cannot be expanded counts as reaching them. Parts: see glob_parts; segments: see glob_segment."""
+        (`**/<ac name>/**`; `**/<ac name>/Features/**` is fine), in some brace expansion of some reading of `\\` in it
+        (glob_readings). A pattern too long, one that cannot be expanded, or one with a `\\` the guard does not judge
+        (unjudged_escape; main() denies that first) counts as reaching them. Parts: see glob_parts; segments: see
+        glob_segment."""
         pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
         if pattern is None:
             return False
-        if len(pattern) > GLOB_LIMIT:
+        if len(pattern) > GLOB_LIMIT or unjudged_escape(pattern):
             return True
         ac_segment = glob_segment(re.escape(self.ac_name))
-        for part, negated in glob_parts(path_text(pattern), self.tool == "Grep"):
+        for part, negated in glob_parts(mark_escapes(pattern), self.tool == "Grep"):
             if negated:
                 continue
-            alternatives = brace_expand(part)
-            if alternatives is None:
+            if any(self.reading_reaches(reading, ac_segment) for reading in glob_readings(part)):
                 return True
-            for alternative in alternatives:
-                alternative = re.sub(r"\[/+\]", "/", alternative)  # a class of separators only: `StepDefinitions[/]*`
-                if ISOLATED_GLOB_SEGMENT.search(alternative):
+        return False
+
+    @staticmethod
+    def reading_reaches(text, ac_segment):
+        """One reading of a positive part reaches the isolated folders (see pattern_reaches_isolated)."""
+        alternatives = brace_expand(text)
+        if alternatives is None:
+            return True
+        for alternative in alternatives:
+            alternative = re.sub(r"\[/+\]", "/", alternative)  # a class of separators only: `StepDefinitions[/]*`
+            if ISOLATED_GLOB_SEGMENT.search(alternative):
+                return True
+            for match in ac_segment.finditer(alternative):
+                if not re.match(r"/[^/*?\[\]{},]+(/|$)", alternative[match.end():]):
                     return True
-                for match in ac_segment.finditer(alternative):
-                    if not re.match(r"/[^/*?\[\]{},]+(/|$)", alternative[match.end():]):
-                        return True
         return False
 
     def strings(self, value):
@@ -598,6 +672,10 @@ class Guard:
         # A search rooted at a copy of the AC folder, or in its isolated folders, reads the step definitions too.
         searches = self.tool in ("Grep", "Glob")
         if searches:
+            # A `\` the guard cannot read as ripgrep does (issue 39): not judged, so denied with its own message.
+            pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
+            if pattern is not None and unjudged_escape(pattern):
+                raise Deny(message + " " + UNJUDGED_RULE)
             # A pattern that picks those folders by name anywhere below the search root (Copilot on HT PR 49).
             if self.pattern_reaches_isolated():
                 raise Deny(message + " A Glob pattern or Grep glob must not select a StepDefinitions or Support "
