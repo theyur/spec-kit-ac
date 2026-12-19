@@ -177,7 +177,7 @@ The project resumed releases with v0.1.6. The earlier freeze remains in the
      `speckit-ac-`, so the rule holds even when the patch was reverted. Users still run the skills by
      typing `/speckit-ac-…`.
 - Distributed as a Python CLI `speckit-ac` (mirrors `specify`) from GitHub, pinned to a release tag:
-  `uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.6` (no PyPI).
+  `uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.7` (no PyPI).
 - **Releases (step 9):** a `vX.Y.Z` tag on `master` triggers `.github/workflows/release.yml`, which
   checks that the tagged commit is on `master` and that the tag, `pyproject.toml` and `extension.yml`
   carry the same final `X.Y.Z` version, runs the

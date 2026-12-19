@@ -53,7 +53,7 @@ when `acTestFilter` is missing or a writer report since the last full run
 records cross-feature changes. A missing report or missing cross-feature
 section also triggers a full run. See [multi-feature behavior](WORKFLOW.md#4-multi-feature-model).
 
-## Python probe in v0.1.6
+## Python probe in v0.1.6 and v0.1.7
 
 If installation reports that Python could not start, run
 `uv run --no-project python -I --version` in the project root. If it prints
