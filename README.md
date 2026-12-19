@@ -12,7 +12,7 @@ judge investigates failures.
 [Install](#install) · [First feature](docs/QUICKSTART.md) · [Supported stack](#supported-stack) · [Contribute](CONTRIBUTING.md)
 
 [![Windows pytest](https://github.com/theyur/spec-kit-ac/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/theyur/spec-kit-ac/actions/workflows/ci.yml)
-[Stable release v0.1.6](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.6) · [MIT license](LICENSE)
+[Stable release v0.1.7](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.7) · [MIT license](LICENSE)
 
 <details>
 <summary>See the workflow and both human review points</summary>
@@ -68,7 +68,7 @@ and asks which projects expose the public API you want to test.
 Install the stable release with [uv](https://docs.astral.sh/uv/) in PowerShell.
 
 ```powershell
-uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.6
+uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.7
 ```
 
 Run the installer from the root of your Spec Kit project, where `.specify/` lives.
