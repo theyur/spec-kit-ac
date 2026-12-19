@@ -461,7 +461,8 @@ class Guard:
     def search_roots(self):
         """The folders a Grep/Glob reads: its `path` (or the cwd), and that joined with the leading literal folders
         of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas.
-        A negated part of a simple Grep glob (see glob_parts) is skipped; in any other glob its `!` is dropped."""
+        Of a simple Grep glob (see glob_parts) only the parts count, and a negated part is skipped; in any other glob
+        its `!` is dropped."""
         path = self.text_value("path")
         base = os.path.join(self.cwd, path) if path is not None else self.cwd
         roots = [norm(base)]
@@ -469,7 +470,11 @@ class Guard:
         if pattern is not None:
             grep = self.tool == "Grep"
             simple = grep and simple_glob(path_text(pattern))
-            for item in [pattern] + re.split(r"[\s\ufeff,]+", pattern):
+            parts = re.split(r"[\s\ufeff,]+", pattern)
+            # Claude Code splits a simple glob, so only its parts are globs: the whole of `Program.cs !<ac>/**` would
+            # name the folder it excludes. A Glob pattern is never split, and a Grep glob that is not simple may be split
+            # otherwise by Claude Code, so there the whole value counts too.
+            for item in parts if simple else [pattern] + parts:
                 if simple and item.startswith("!"):
                     continue  # a negated part excludes files: it adds no folder to search
                 if grep:
