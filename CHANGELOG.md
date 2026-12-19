@@ -7,7 +7,13 @@ version and an `## [Unreleased]` section until the next release.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- A simple `Grep` glob that names a file or folder without a wildcard and then excludes the AC folder
+  (`Program.cs !tests/App.AcceptanceTests/**`, also with a comma or with `\` separators) is allowed. The guard
+  also read the whole glob as one path, so it took the excluded folder for a search root and denied the search.
+  A simple `Grep` glob is now judged by its parts only, as Claude Code splits it; a `Glob` pattern and a `Grep`
+  glob that is not simple still count as a whole too.
 
 ## [0.1.6] - 2026-12-07
 
