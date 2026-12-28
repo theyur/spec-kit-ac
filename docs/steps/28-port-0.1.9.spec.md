@@ -1,6 +1,6 @@
 # Step 28 — Deny a `Grep` exclusion written with `\`, and release 0.1.9
 
-**Status:** in progress; spec-approved (user, 2026-12-28) · **Tracker row:** 28 · **Milestone:** `v0.1.9` ·
+**Status:** done (2026-12-28: released as v0.1.9, tag on `ea08255`); spec-approved (user, 2026-12-28) · **Tracker row:** 28 · **Milestone:** `v0.1.9` ·
 **Source of truth:** `docs/DESIGN.md`
 
 ## Goal
