@@ -333,13 +333,21 @@ def test_critic_rules():
     finish = flat(raw.split("\n## Finish\n", 1)[1].split("\n## Critic prompt template", 1)[0])
     assert "the critic setting used: model and effort, or \"the main agent's model\" for `inherit`" in finish
     assert "Launch one critic pass as in step 1 of the loop" in content  # stage features: the same setting
-    assert content.count("Do NOT read source code, unit tests, plan.md") == 2  # stages ac and features
     assert "## Stage features (report-only)" in content and "Do not revise anything" in content
     assert "if `sourcesLock` exists, stop" in content
     hard_rules = raw.split("HARD RULES\n", 1)[1].split("\n\nWORKING DIRECTORY", 1)[0]
     assert hard_rules.count("\n- ") == 4
     if source.is_file():  # the hard rules are kept word for word
         assert hard_rules in source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("focus, own", [("7. Acceptance criteria rules:", "golden samples"),
+                                        ("7. Feature fidelity:", "feature files")], ids=["ac", "features"])
+def test_critic_ac_stages_read_no_solution_artifact(focus, own):
+    """#44: both AC stages forbid the same solution artifacts; the prompt is the only control."""
+    block = flat(text("critic").split(focus, 1)[1].split("```", 1)[0])
+    assert ("Do NOT read source code, unit tests, plan.md, research.md, data-model.md, contracts/, tasks.md, CLAUDE.md, "
+            f"or anything under the AC test project other than the {own} listed above.") in block
 
 
 def test_critic_reports_each_pass_to_the_user():

@@ -7,6 +7,12 @@ version and an `## [Unreleased]` section until the next release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `/speckit-ac-critic features` tells the critic not to read `research.md`, `data-model.md`, `contracts/` and
+  `tasks.md` either, as stage `ac` already did. They exist when the features are translated again after
+  `/speckit-plan`, and could sway a review that must judge against the acceptance criteria and the spec alone.
+
 ## [0.1.7] - 2026-12-19
 
 ### Changed
