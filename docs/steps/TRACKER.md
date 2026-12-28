@@ -40,7 +40,7 @@ Status values: `todo` · `spec-draft` · `spec-approved` · `planning` · `imple
 | 25 | Release 0.1.7: the guard fixes of steps 23 and 24 (issues #38, #39) and the `--version` help (PR 34); post-release `0.1.8.dev0` | done | no spec (user request) · [release v0.1.7](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.7) | critic passes on PRs 40 and 41 (Fable / high) | 2026-12-19: PRs 40 and 41 merged as `01fad4f` and `3afda8a`; 1684 tests pass, 11 opt-in skipped | [#40](https://github.com/theyur/spec-kit-ac/pull/40) `01fad4f` · [#41](https://github.com/theyur/spec-kit-ac/pull/41) `3afda8a` · [#42](https://github.com/theyur/spec-kit-ac/pull/42) `81bc870` · tag `v0.1.7` |
 | 26 | Critic fix (GitHub issue #44): stage `features` forbids the same solution artifacts as stage `ac` (`research.md`, `data-model.md`, `contracts/` and `tasks.md` were missing); a test pins both lists | done | no spec (the issue) · [#44](https://github.com/theyur/spec-kit-ac/issues/44) | [plan](../../.claude/plans/critic-features-deny-list.plan.md) (critic: APPROVE, 1 round; the one MINOR accepted) | 2026-12-28: 1686 tests pass, 11 opt-in skipped (CPython 3.14.6) | [#47](https://github.com/theyur/spec-kit-ac/pull/47) `9a2f10b` |
 | 27 | Release 0.1.8: the critic fix of step 26 (issue #44); post-release `0.1.9.dev0` | done | no spec (user request) · [release v0.1.8](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.8) | none (mechanical release) | 2026-12-28: PR 47 merged as `9a2f10b`; 1686 tests pass, 11 opt-in skipped | [#47](https://github.com/theyur/spec-kit-ac/pull/47) `9a2f10b` · [#48](https://github.com/theyur/spec-kit-ac/pull/48) `4ef09de` · tag `v0.1.8` |
-| 28 | Deny a `Grep` exclusion written with `\` (GitHub issue #50): it excludes nothing, so the search read the step definitions; release 0.1.9, post-release `0.1.10.dev0` | in progress (release PR) | [28-port-0.1.9.spec.md](28-port-0.1.9.spec.md) | none here (two critic rounds where the fix was made) | 2026-12-28: fix: 1720 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11); `guard.py` equals the successor's 0.1.9 but for comments; the hook denies both `\` globs of the issue and allows both with `/`; PR 51: all checks passed | [#51](https://github.com/theyur/spec-kit-ac/pull/51) `706d50f` |
+| 28 | Deny a `Grep` exclusion written with `\` (GitHub issue #50): it excludes nothing, so the search read the step definitions; release 0.1.9, post-release `0.1.10.dev0` | done | [28-port-0.1.9.spec.md](28-port-0.1.9.spec.md) · [release v0.1.9](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.9) | none here (two critic rounds where the fix was made) | 2026-12-28: fix: 1720 tests pass, 11 opt-in skipped (CPython 3.14 and 3.11); `guard.py` equals the successor's 0.1.9 but for comments; the hook denies both `\` globs of the issue and allows both with `/`; PR 51: all checks passed | [#51](https://github.com/theyur/spec-kit-ac/pull/51) `706d50f` · [#52](https://github.com/theyur/spec-kit-ac/pull/52) `ea08255` · tag `v0.1.9` |
 
 ## Notes and open items
 
@@ -510,3 +510,11 @@ Status values: `todo` · `spec-draft` · `spec-approved` · `planning` · `imple
     `Grep` searches of Claude Code (2026-12-28, 30 patterns, in a scratch project without the guard). The reading for
     ripgrep on other systems is not checked.
   - Open item: the new guard ran as a hook subprocess, not in a live Claude Code session.
+  - **Released 0.1.9 (2026-12-28):**
+    - code in PR 51 (issue #50), release PR 52;
+    - tag `v0.1.9` on merge commit `ea08255`;
+    - release run 52357738249 passed every step, "Check the tag is on master" included, and published the wheel
+      and the sdist with the `[0.1.9]` section as notes;
+    - `uvx --isolated --from git+…@v0.1.9 speckit-ac --version` prints `0.1.9`;
+    - `master` then moved to `0.1.10.dev0` with an empty `[Unreleased]`.
+  - Issues #45 and #46 (questions) moved to milestone `v0.1.10`.
