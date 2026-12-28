@@ -101,6 +101,8 @@ Optional hooks in `extension.yml` (offered, never auto-run): `after_clarify` →
 - `features`: compares each `.feature` scenario with its `acceptance.md` item before `features` is
   locked. **Report-only**: nobody may edit `.feature` files; findings go to the user (approve /
   re-translate / fix `acceptance.md`).
+- Both stages forbid the critic the same solution artifacts: source code, unit tests, `plan.md`,
+  `research.md`, `data-model.md`, `contracts/`, `tasks.md`, `CLAUDE.md` (prompt rule, as above).
 - **Critic model** (step 17): the optional config key `critic` is `{"model", "effort"}` (Agent-tool
   aliases and effort levels) or `{"model": "inherit"}` (the main agent's model; nothing passed). Absent,
   or no config: Fable / high. `/speckit-ac-init` asks once in setup mode and always writes it; verify mode

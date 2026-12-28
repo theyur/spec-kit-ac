@@ -398,8 +398,9 @@ a matching marker is denied every call.
     deletes the marker, and the guard would then deny the subagent's next call.
 - On Windows the hook command runs in Git Bash: a hand-edited command with backslashes in a path
   loses them (`C:\x\python.exe` becomes `C:xpython.exe`). The deployed command uses forward slashes.
-- The critic's "no code reading" rule in stage `ac` is a prompt rule only: the critic runs with
-  main-agent permissions, so the guard cannot enforce it.
+- The critic's "do not read" rule in stages `ac` and `features` (source code, unit tests and the "Never"
+  files of §2) is a prompt rule only: the critic runs with main-agent permissions, so the guard cannot
+  enforce it.
 - Golden samples are only as strong as their content. A sample that contains none of the inputs
   where alternatives differ passes for all of them.
 - The translator decides what counts as "changing the meaning". The user sees every reported issue,
