@@ -12,7 +12,7 @@ judge investigates failures.
 [Install](#install) · [First feature](docs/QUICKSTART.md) · [Supported stack](#supported-stack) · [Contribute](CONTRIBUTING.md)
 
 [![Windows pytest](https://github.com/theyur/spec-kit-ac/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/theyur/spec-kit-ac/actions/workflows/ci.yml)
-[Stable release v0.1.7](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.7) · [MIT license](LICENSE)
+[Stable release v0.1.8](https://github.com/theyur/spec-kit-ac/releases/tag/v0.1.8) · [MIT license](LICENSE)
 
 <details>
 <summary>See the workflow and both human review points</summary>
@@ -68,7 +68,7 @@ and asks which projects expose the public API you want to test.
 Install the stable release with [uv](https://docs.astral.sh/uv/) in PowerShell.
 
 ```powershell
-uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.7
+uv tool install speckit-ac --from git+https://github.com/theyur/spec-kit-ac@v0.1.8
 ```
 
 Run the installer from the root of your Spec Kit project, where `.specify/` lives.
@@ -86,7 +86,7 @@ The installer adds the extension, three agents, guard hooks, skills and a
    so teammates receive the same setup.
 
 [Work through your first feature](docs/QUICKSTART.md) or see the
-[installation troubleshooting note](docs/QUICKSTART.md#python-probe-in-v016).
+[installation troubleshooting note](docs/QUICKSTART.md#python-probe-in-v016-and-later).
 
 To change versions, repeat the uv command with `--reinstall` and the desired
 release tag. Run `speckit-ac upgrade` in each project and restart Claude Code.
