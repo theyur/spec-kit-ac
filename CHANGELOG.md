@@ -7,6 +7,17 @@ version and an `## [Unreleased]` section until the next release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The guard denies the main agent a `Grep` glob with a `\` in an excluded part (`*.cs !tests\App.AcceptanceTests\**`),
+  with a hint to write `/` (#50). ripgrep reads the `\` as an escape, so such an exclusion matched nothing and the
+  search read the step definitions it meant to leave out.
+
+### Upgrade
+
+- Run `speckit-ac upgrade` to get the new guard. An exclusion with a `\` is denied for every folder, also outside the
+  AC project (`!src\obj\**`): write `!src/obj/**`.
+
 ## [0.1.8] - 2026-12-28
 
 ### Fixed
@@ -27,7 +38,8 @@ version and an `## [Unreleased]` section until the next release.
   (`Program.cs !tests/App.AcceptanceTests/**`, also with a comma or with `\` separators) is allowed. The guard
   also read the whole glob as one path, so it took the excluded folder for a search root and denied the search.
   A simple `Grep` glob is now judged by its parts only, as Claude Code splits it; a `Glob` pattern and a `Grep`
-  glob that is not simple still count as a whole too.
+  glob that is not simple still count as a whole too. (Correction: with `\` separators the search was allowed, but
+  ripgrep excluded nothing; denied since 0.1.9, #50.)
 - A `\` inside a folder name in a `Glob` pattern or `Grep` glob no longer hides `StepDefinitions`, `Support` or the
   AC folder from the main agent's by-name rule (`**/Step\Definitions/*.cs`, `**/S\upport/*.cs`, also `**\Step\Definitions/*.cs`
   and absolute patterns). ripgrep reads such a `\` as an escape, while the guard folded it to `/`. A `\` is now read
