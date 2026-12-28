@@ -5,7 +5,7 @@ All notable changes to spec-kit-ac are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). After a release, `master` carries the next `.dev0`
 version and an `## [Unreleased]` section until the next release.
 
-## [Unreleased]
+## [0.1.9] - 2026-12-28
 
 ### Fixed
 
@@ -286,7 +286,7 @@ interactive Claude Code; first used in a real project (Habit Tracker).
 - An end-to-end sample with a planted implementation bug and a contradicting second feature
   (`tests/e2e/`).
 
-[Unreleased]: https://github.com/theyur/spec-kit-ac/compare/v0.1.8...master
+[0.1.9]: https://github.com/theyur/spec-kit-ac/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/theyur/spec-kit-ac/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/theyur/spec-kit-ac/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/theyur/spec-kit-ac/compare/v0.1.5...v0.1.6
