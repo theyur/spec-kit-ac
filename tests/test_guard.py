@@ -508,8 +508,27 @@ NEW_CASES = [
          ALLOW),
         ("Globs a brace list attached after the AC name", "Glob", {"pattern": "**/App.AcceptanceTests{Old,New}/**"},
          ALLOW),
+        # issue 50: ripgrep reads `\` as an escape, so an exclusion written with it may exclude nothing
         ("Greps with a negated AC folder glob in backslashes", "Grep",
-         {"pattern": "x", "glob": "!tests\\App.AcceptanceTests\\**"}, ALLOW),  # simple once folded
+         {"pattern": "x", "glob": "!tests\\App.AcceptanceTests\\**"}, DENY),
+        ("Greps *.cs with a negated AC folder glob in backslashes", "Grep",
+         {"pattern": "x", "glob": "*.cs !tests\\App.AcceptanceTests\\**"}, DENY),
+        ("Greps *.cs with a negated StepDefinitions glob with an escaped letter", "Grep",  # it works, but is not judged
+         {"pattern": "x", "glob": r"*.cs !**/Step\Definitions/**"}, DENY),
+        ("Greps *.cs with another negated folder in backslashes", "Grep",
+         {"pattern": "x", "glob": r"*.cs !src\obj\**"}, DENY),
+        ("Greps a brace glob with another negated folder in backslashes", "Grep",
+         {"pattern": "x", "glob": r"*.{cs,fs} !src\obj\**"}, DENY),
+        ("Greps *.cs with a backslash later in a negated brace list", "Grep",
+         {"pattern": "x", "glob": r"*.cs !{bin,src\obj}/**"}, DENY),
+        # a `\` in the positive part only: still a simple glob, so the negated part is skipped
+        ("Greps src\\App\\*.cs with a negated bin glob", "Grep",
+         {"pattern": "x", "glob": r"src\App\*.cs !**/bin/**"}, ALLOW),
+        ("Greps src\\App\\*.cs with a negated AC folder glob", "Grep",
+         {"pattern": "x", "glob": r"src\App\*.cs !tests/App.AcceptanceTests/**"}, ALLOW),
+        ("Greps src\\App\\*.cs with a negated StepDefinitions glob", "Grep",
+         {"pattern": "x", "glob": r"src\App\*.cs !**/StepDefinitions/**"}, ALLOW),
+        ("Globs a pattern in backslashes that starts with !", "Glob", {"pattern": r"!src\App\*.cs"}, ALLOW),
         ("Greps with a negated AC folder glob", "Grep", {"pattern": "x", "glob": "!tests/App.AcceptanceTests/**"},
          ALLOW),
         # the whole value of a simple glob is no search root: only its parts are globs
@@ -530,19 +549,21 @@ NEW_CASES = [
          {"pattern": "x", "glob": "tests/App.AcceptanceTests/x y/../[HR]*.cs"}, DENY),
         ("Greps a negated AC folder glob in a glob that is not simple", "Grep",
          {"pattern": "x", "glob": "Program.{cs,fs} !tests/App.AcceptanceTests/**"}, DENY),
-        # issue 38: the issue's table, the Windows spelling (simple once folded) and rows only search_roots decides
+        # issue 38: the issue's table, the Windows spelling (denied, issue 50) and rows only search_roots decides
         ("Greps *.cs with a negated AC folder glob", "Grep",
          {"pattern": "x", "glob": "*.cs !tests/App.AcceptanceTests/**"}, ALLOW),
         ("Greps a file with a negated AC folder glob in backslashes after a space", "Grep",
-         {"pattern": "x", "glob": "Program.cs !tests\\App.AcceptanceTests\\**"}, ALLOW),
+         {"pattern": "x", "glob": "Program.cs !tests\\App.AcceptanceTests\\**"}, DENY),
         ("Greps a file with a negated AC folder glob in backslashes after a comma", "Grep",
-         {"pattern": "x", "glob": "Program.cs,!tests\\App.AcceptanceTests\\**"}, ALLOW),
+         {"pattern": "x", "glob": "Program.cs,!tests\\App.AcceptanceTests\\**"}, DENY),
         ("Greps a file and the AC folder through Features/.. after a space", "Grep",
          {"pattern": "x", "glob": "Program.cs tests/App.AcceptanceTests/Features/../*.cs"}, DENY),
         ("Greps a file and the AC folder through Features/.. after a comma", "Grep",
          {"pattern": "x", "glob": "Program.cs,tests/App.AcceptanceTests/Features/../*.cs"}, DENY),
         ("Greps the AC folder through Features/.. as a part of a glob that is not simple", "Grep",
          {"pattern": "x", "glob": "[a]*.md tests/App.AcceptanceTests/Features/../*.cs"}, DENY),
+        ("Greps the AC folder through a parent glob with a ! that is not simple", "Grep",
+         {"pattern": "x", "path": "tests/App.AcceptanceTests/Features", "glob": "!../[a]*"}, DENY),
         ("Greps *.cs excluding the AC folder's Support by its full path", "Grep",  # the text rule, not issue 38
          {"pattern": "x", "glob": "*.cs !tests/App.AcceptanceTests/Support/**"}, DENY),
         # issue 39: \ read as a separator and as an escape (glob_readings); the issue's table
@@ -587,8 +608,6 @@ NEW_CASES = [
          {"pattern": r"tests/App.AcceptanceTests/Step\Definitions/*.cs"}, DENY),
         # still allowed
         ("Greps the regex \\[Binding\\] in *.cs", "Grep", {"pattern": r"\[Binding\]", "glob": "*.cs"}, ALLOW),
-        ("Greps *.cs with a negated StepDefinitions glob with an escaped letter", "Grep",
-         {"pattern": "x", "glob": r"*.cs !**/Step\Definitions/**"}, ALLOW),
         ("Globs src\\App\\*.cs", "Glob", {"pattern": r"src\App\*.cs"}, ALLOW),
         ("Globs **\\*.cs", "Glob", {"pattern": r"**\*.cs"}, ALLOW),
         ("Globs the AC folder's Features in backslashes", "Glob",
@@ -739,6 +758,9 @@ def test_brace_expand(guard_module):
     assert sorted(expand("a[{]{b,c}")) == ["a[{]b", "a[{]c"]  # a class is one unit
     assert expand("a}{b}") is None and expand("{" * 65 + "}" * 65) is None
     assert guard_module.split_outside_braces("[{]x,{a,b},c") == ["[{]x", "{a,b}", "c"]
+    assert guard_module.split_outside_braces("{a{b},c},d") == ["{a{b},c}", "d"]  # a nested list closes one level
+    assert sorted(expand("x,{b,c}")) == ["x,b", "x,c"]  # a comma before the first list is plain text
+    assert len(expand("{a,b}" * 6)) == 64 and expand("{a}" * 64) == ["a" * 64]  # both limits are inclusive
 
 
 def test_glob_parts(guard_module):
@@ -746,6 +768,7 @@ def test_glob_parts(guard_module):
     assert parts("*.cs !**/bin/**,x", True) == [("*.cs", False), ("**/bin/**", True), ("x", False)]
     assert parts("![{]x,**/S/*", True) == [("[{]x,**/S/*", False), ("[{]x", False), ("**/S/*", False)]
     assert parts("!a b,c", False) == [("!a b,c", False)]
+    assert parts("a{b,c", True) == [("a{b,c", False), ("a{b", False), ("c", False)]  # no `}`: every comma splits
 
 
 def test_case_descriptions_are_unique():
@@ -783,6 +806,17 @@ def test_unjudged_escape_is_denied_with_its_own_rule(project, tool, tool_input):
     assert code == DENY and UNJUDGED_HINT in reason, reason
 
 
+def test_negated_escape_is_denied_with_its_own_rule(project):
+    """Issue 50: an exclusion written with `\\` is denied, with a hint to write `/` instead."""
+    code, reason = run_case(project, MAIN, "Grep", {"pattern": "x", "glob": r"*.cs !tests\App.AcceptanceTests\**"}, NONE)
+    assert code == DENY and "excluded part" in reason and UNJUDGED_HINT in reason, reason
+
+
+def test_pattern_length_limit_is_inclusive(project):
+    for length, expected in ((4096, ALLOW), (4097, DENY)):
+        assert run_case(project, MAIN, "Glob", {"pattern": "a" * length}, NONE)[0] == expected
+
+
 def test_pattern_rule_keeps_its_own_message(project):
     code, reason = run_case(project, MAIN, "Glob", {"pattern": "**/StepDefinitions/**"}, NONE)
     assert code == DENY and UNJUDGED_HINT not in reason
@@ -795,6 +829,8 @@ def test_glob_readings(guard_module):
     assert g.prefix_reading(f"a{m}b{m}c") == "a/b/c"  # no wildcard: dirname as separators
     assert g.windows_reading(f"{m}**{m}X") == "**/X"  # `**` judged on the characters as written
     assert g.windows_reading(f"a{m}{m}b") == "a/b" and g.windows_reading(f"a{m}") == "a"
+    assert g.windows_reading(f"a{m}{m}") == "a/"  # an escaped `\\` at the end
+    assert g.prefix_reading(f"{m}ab*") == "/ab*"  # the only separator is the first character
     assert "**/StepDefinitions" in g.glob_readings(g.mark_escapes(r"**/Step\\Definitions"))  # escape reading only
     readings = g.glob_readings(g.mark_escapes(r"**\Step\Definitions/*.cs"))
     assert {"**/Step/Definitions/*.cs", "**/StepDefinitions/*.cs", "**StepDefinitions/*.cs"} <= set(readings)
@@ -812,6 +848,16 @@ def test_unjudged_escape(guard_module):
     unjudged = guard_module.unjudged_escape
     assert unjudged("a\x00b") and unjudged(r"a\{") and unjudged("a\\ b") and unjudged(r"a\b[c]")
     assert not unjudged(r"a\0b") and not unjudged(r"a\b") and not unjudged(r"a\*") and not unjudged(r"a\\b")
+
+
+@pytest.mark.parametrize("text, expected", [
+    (r"!a\b", True), (r"x !a\b", True), ("x\t!a\\b", True), ("x\N{ZERO WIDTH NO-BREAK SPACE}!a\\b", True),
+    (r"x,!a\b", True), (r"!{a,b\c}/**", True), (r"!{b\c,a}/**", True),
+    ("!a/b", False), (r"a\b", False), (r"a!b\c", False), (r"a\b !c", False), (r"!c a\b", False), (r"!{a,b},c\d", False),
+    ("", False),
+])
+def test_negated_escape(guard_module, text, expected):
+    assert guard_module.negated_escape(text) is expected
 
 
 @pytest.mark.parametrize("text", ["{not json", "", "[]", '{"tool_name": "Read", "tool_input": "x"}'])

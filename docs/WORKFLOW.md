@@ -312,13 +312,17 @@ a matching marker is denied every call.
     escaped `\\` right before `**`; anywhere else an escape, so `**/Step\Definitions/*.cs` is
     `StepDefinitions`); as an escape everywhere (ripgrep on other systems); and as Claude Code splits
     an absolute Glob pattern (the folder before the first wildcard is the search root, its `\`
-    separators). These were traced from the ripgrep and Claude Code sources, not checked live. A `\`
+    separators). These were traced from the ripgrep and Claude Code sources; the Windows
+    and absolute-pattern readings were also checked with live searches (step 28). A `\`
     right before `{`, `}`, `,` or whitespace, or a `\` in a pattern that has a `[...]` class, is denied
     outright, since there ripgrep and the guard disagree on the pattern's structure: write `/` as the
     separator. A Grep `glob` is split into parts as Claude Code does, and a part
     starting with `!` is skipped only in a **simple** glob: once `\` is folded, no `[`, `]`, `{` or `}`,
     and no whitespace but ASCII. In any other glob every part counts, its `!` dropped, so a part read one way
-    by the guard and another by Claude Code cannot hide a positive glob. This rule also denies such a
+    by the guard and another by Claude Code cannot hide a positive glob. A Grep `glob` with a `\` in a part
+    starting with `!` (`*.cs !tests\<ac name>\**`) is denied, whatever folder it names: ripgrep reads the `\` as an
+    escape, so the exclusion may match nothing and the search would read the folder it leaves out. Write it with `/`
+    (GitHub issue #50). The by-name rule also denies a
     pattern over another project's `Support/` folder: give that folder as the `path` instead;
   - a `file_path`, `notebook_path` or another tool's `path` (resolved against the cwd) in a copy's
     `StepDefinitions/` or `Support/`, or another tool's `path` that is a copy;

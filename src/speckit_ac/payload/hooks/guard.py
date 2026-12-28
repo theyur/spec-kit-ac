@@ -293,20 +293,26 @@ def split_outside_braces(text):
     return pieces + [text[last:]]
 
 
+def split_grep_glob(text):
+    """The parts of a Grep glob: split on whitespace, then on commas, in a word with both `{` and `}` only on those
+    outside braces."""
+    parts = []
+    for word in re.split(GLOB_SPACE, text):
+        parts += split_outside_braces(word) if "{" in word and "}" in word else word.split(",")
+    return [p for p in parts if p]
+
+
 def glob_parts(text, negation):
     """The parts of a Grep glob / Glob pattern as (part, negated). Claude Code's Glob takes one pattern. A Grep glob
-    is split on whitespace, then on commas: outside braces in a word with both `{` and `}`, else on every one. With a
-    simple glob a part starting with `!` is negated, exactly as Claude Code splits it. In any other glob every part,
-    and the whole text, counts as positive, its `!` dropped: odd inputs over-deny, never under-deny."""
+    is split by split_grep_glob. With a simple glob a part starting with `!` is negated, exactly as Claude Code splits
+    it. In any other glob every part, and the whole text, counts as positive, its `!` dropped: odd inputs over-deny,
+    never under-deny."""
     if not negation:
         return [(text, False)]
-    words = [w for w in re.split(GLOB_SPACE, text) if w]
+    parts = split_grep_glob(text)
     if simple_glob(text):
-        return [(p[1:], True) if p.startswith("!") else (p, False) for w in words for p in w.split(",") if p]
-    parts = [text]
-    for word in words:
-        parts += split_outside_braces(word) if "{" in word and "}" in word else word.split(",")
-    return [(p.lstrip("!"), False) for p in parts if p.lstrip("!")]
+        return [(p[1:], True) if p.startswith("!") else (p, False) for p in parts]
+    return [(p.lstrip("!"), False) for p in [text] + parts if p.lstrip("!")]
 
 
 def path_text(text):
@@ -334,6 +340,17 @@ UNJUDGED_RULE = ("A `\\` next to `{`, `}`, `,` or whitespace, or a `\\` in a pat
 def unjudged_escape(text):
     """True when a Glob pattern / Grep glob has a `\\` the guard cannot read as ripgrep does, or a NUL (the marker)."""
     return bool(UNJUDGED_ESCAPE.search(text)) or ("\\" in text and ("[" in text or "]" in text))
+
+
+NEGATED_ESCAPE_RULE = ("A `\\` in an excluded part (`!...`) of a Grep glob is an escape, not a folder separator, so "
+                       "the part may exclude nothing: write the folder separator as `/`.")
+
+
+def negated_escape(text):
+    """True when a part of a Grep glob that starts with `!` has a `\\`. ripgrep matches `!tests\\App\\**` against no
+    path, so the search would read the folder it means to leave out. A `\\` that does no harm there (`!**\\bin/**`,
+    `!**/Step\\Definitions/**`) counts too: the guard does not judge what an exclusion matches."""
+    return "\\" in text and any(p.startswith("!") and "\\" in p for p in split_grep_glob(text))
 
 
 def mark_escapes(text):
@@ -524,8 +541,9 @@ class Guard:
     def search_roots(self):
         """The folders a Grep/Glob reads: its `path` (or the cwd), and that joined with the leading literal folders
         of its `pattern` (Glob) or `glob` (Grep), of the whole value and of each part split on spaces and commas.
-        Of a simple Grep glob (see glob_parts) only the parts count, and a negated part is skipped; in any other glob
-        its `!` is dropped. The leading folders are taken in each reading of `\\` (glob_readings)."""
+        Of a simple Grep glob (see glob_parts) only the parts count, and a negated part is skipped (main() denies one
+        with a `\\` first, negated_escape); in any other glob its `!` is dropped. The leading folders are taken in
+        each reading of `\\` (glob_readings)."""
         path = self.text_value("path")
         base = os.path.join(self.cwd, path) if path is not None else self.cwd
         roots = [norm(base)]
@@ -676,6 +694,9 @@ class Guard:
             pattern = self.text_value("pattern" if self.tool == "Glob" else "glob")
             if pattern is not None and unjudged_escape(pattern):
                 raise Deny(message + " " + UNJUDGED_RULE)
+            # An exclusion written with `\` (issue 50): it may exclude nothing, so the search would read what it leaves out.
+            if pattern is not None and self.tool == "Grep" and negated_escape(pattern):
+                raise Deny(message + " " + NEGATED_ESCAPE_RULE)
             # A pattern that picks those folders by name anywhere below the search root (Copilot on HT PR 49).
             if self.pattern_reaches_isolated():
                 raise Deny(message + " A Glob pattern or Grep glob must not select a StepDefinitions or Support "
